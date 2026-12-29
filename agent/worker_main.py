@@ -95,6 +95,7 @@ class RemoteAgentWorker:
         ca_cert: Optional[str] = None,
         poll_interval: float = 1.0,
         heartbeat_interval: float = 3.0,
+        monitor_only: bool = False,
     ):
         self.coordinator_url = coordinator_url.rstrip("/")
         self.agent_id = agent_id
@@ -104,6 +105,7 @@ class RemoteAgentWorker:
         self.ca_cert = ca_cert
         self.poll_interval = poll_interval
         self.heartbeat_interval = heartbeat_interval
+        self.monitor_only = monitor_only
 
         self.assigned_hill = AGENT_ROLES.get(agent_id, {}).get("hill", 1)
         self.role_title = AGENT_ROLES.get(agent_id, {}).get("title", "Specialist")
@@ -292,6 +294,7 @@ class RemoteAgentWorker:
             "memory_percent": telemetry["memory_percent"],
             "assigned_hill": self.assigned_hill,
             "telemetry": telemetry,
+            "monitor_only": self.monitor_only,
         }
 
         try:
@@ -314,6 +317,8 @@ class RemoteAgentWorker:
                     self.status = "SAFE_HOLD"
                     self.current_task = None
                     self.current_lease = None
+                elif self.monitor_only and not self._stop_event.is_set():
+                    self.status = "READY"
                 return True
             elif resp.status_code == 401:
                 self.register(reconnect=True)
@@ -468,6 +473,13 @@ class RemoteAgentWorker:
             logger.info(f"Waiting for central coordinator at {self.coordinator_url}... ({msg})")
             self._stop_event.wait(2.0)
 
+        if self.monitor_only:
+            logger.info("[%s] Monitoring local system health", self.agent_id)
+            while not self._stop_event.is_set():
+                self.send_heartbeat()
+                self._stop_event.wait(self.heartbeat_interval)
+            return
+
         self.start_heartbeat_thread()
         print_banner(self)
 
@@ -608,6 +620,7 @@ def main():
     parser.add_argument("--team-id", "--team", dest="team_id", default="null_warriors", help="Team ID")
     parser.add_argument("--token", help="Independent agent secret token or session token")
     parser.add_argument("--session-token", help="Direct session token for authenticated participant")
+    parser.add_argument("--monitor-only", action="store_true", help="Publish local health without requesting tasks")
     parser.add_argument("--username", help="Username for member login")
     parser.add_argument("--password", help="Password for member login")
     parser.add_argument("--ca-cert", help="Path to CA certificate for TLS verification")
@@ -633,7 +646,7 @@ def main():
     coord_url = args.coordinator_url or config_data.get("coordinator_url", "http://127.0.0.1:5000")
     agent_id = args.agent_id or config_data.get("agent_id", "agent-02")
     team_id = args.team_id or config_data.get("team_id", "null_warriors")
-    sess_tok = args.session_token or config_data.get("session_token")
+    sess_tok = args.session_token or os.environ.get("KOTH_WORKER_SESSION") or config_data.get("session_token")
     token = args.token or config_data.get("agent_token") or sess_tok
     ca_cert = args.ca_cert or config_data.get("ca_cert")
 
@@ -644,6 +657,7 @@ def main():
         agent_token=token if not sess_tok else None,
         session_token=sess_tok or (token if token and len(token) > 20 else None),
         ca_cert=ca_cert,
+        monitor_only=args.monitor_only,
     )
 
     if args.username and args.password:

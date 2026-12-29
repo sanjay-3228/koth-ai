@@ -1,5 +1,6 @@
+import { viewTitles } from './navigation';
 import React from 'react';
-import { AlertTriangle, RefreshCw, LogOut, ShieldAlert, ArrowLeft, Bell, Server } from 'lucide-react';
+import { AlertTriangle, RefreshCw, LogOut, ShieldAlert, ArrowLeft, Server } from 'lucide-react';
 
 export default function Header({
   activeView,
@@ -22,21 +23,6 @@ export default function Header({
   const killSwitchActive = swarmStatus?.kill_switch || false;
   const currentPhase = swarmStatus?.phase?.phase || 'HOLD';
   const epoch = swarmStatus?.phase?.phase_epoch || 0;
-
-  const viewTitles = {
-    overview: 'Operations Dashboard',
-    team_mgmt: 'Team Management & Member Onboarding',
-    hills: 'Hill Portals & Target Configuration',
-    agents: 'Distributed Agent Nodes Telemetry',
-    coordination: 'Multi-Agent Swarm Coordination',
-    notifications: 'Live Competition Event Feed',
-    coordinator: 'Swarm Coordinator & Phase Control',
-    tasks: 'Task Leases & Execution Pipeline',
-    competition: 'Competition Environment & Rules',
-    llm: 'Agent LLM Advisory Configuration',
-    audit: 'Immutable Audit Trail',
-    security: 'Security Gates & Emergency Control',
-  };
 
   const phaseBadgeClass = {
     ATTACK: 'badge-red',

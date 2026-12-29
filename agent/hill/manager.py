@@ -334,6 +334,18 @@ class HillManager:
         logger.info(f"[HILL] Hill {hill_id} configuration updated by {session['username']} ({session['agent_id']}).")
         return self.get_hill(hill_id, session)
 
+    def set_team_flag(self, team_id: str, flag: str) -> int:
+        """Use one flag digest for verification across this team's configured hills."""
+        if not isinstance(flag, str) or not 1 <= len(flag.strip()) <= 256:
+            raise ValueError("Enter a flag between 1 and 256 characters.")
+        flag_hash = hashlib.sha256(flag.strip().encode("utf-8")).hexdigest()
+        with self._get_connection() as conn:
+            result = conn.execute(
+                "UPDATE hill_configs SET flag_hash = ?, updated_at = ? WHERE team_id = ?",
+                (flag_hash, time.time(), team_id),
+            )
+            return result.rowcount
+
     def set_hill_flag(
         self,
         hill_id: int,

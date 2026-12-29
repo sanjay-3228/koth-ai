@@ -15,6 +15,7 @@ export default function DashboardView({
   teamName,
   teamId,
   swarmStatus,
+  members = [],
   hills,
   auditLogs,
   onNavigate,
@@ -26,6 +27,7 @@ export default function DashboardView({
   const epoch = swarmStatus?.phase?.phase_epoch || 0;
   const activeCount = swarmStatus?.phase?.active_count || 0;
   const agents = swarmStatus?.agents || {};
+  const roster = members.length ? members.map((member) => member.agent_id) : [user?.agent_id].filter(Boolean);
 
   return (
     <div className="content-container">
@@ -105,7 +107,7 @@ export default function DashboardView({
             Distributed Nodes
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: 'var(--text-primary)' }}>
-            {Object.values(agents).filter((a) => a?.alive).length} / 4 Online
+            {roster.filter((id) => agents[id]?.alive).length} / {roster.length} Online
           </div>
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4 }}>
             Local Network (LAN) Isolated
@@ -160,10 +162,11 @@ export default function DashboardView({
         </div>
 
         <div className="grid-4">
-          {['agent-01', 'agent-02', 'agent-03', 'agent-04'].map((aid, idx) => {
+          {roster.map((aid) => {
             const ag = agents[aid];
             const isAlive = ag?.alive || false;
-            const hillId = idx + 1;
+            const member = members.find((entry) => entry.agent_id === aid);
+            const hillId = member?.assigned_hill ?? ag?.assigned_hill ?? user?.assigned_hill;
             const isAssignedToUser = user?.agent_id === aid;
 
             return (
@@ -187,10 +190,10 @@ export default function DashboardView({
                 </div>
 
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Role: <strong>{idx === 0 ? 'Team Leader' : `Teammate ${idx}`}</strong>
+                  Role: <strong>{(member?.role ?? (isAssignedToUser ? user?.role : null)) === 'LEADER' ? 'Team Host' : 'Teammate'}</strong>
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Assigned: <strong>Hill {hillId}</strong>
+                  Assigned: <strong>{hillId ? `Hill ${hillId}` : 'Unassigned'}</strong>
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6 }}>
                   Task: <code>{ag?.current_task_type || 'IDLE'}</code>

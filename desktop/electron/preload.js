@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('kothDesktop', {
   isElectron: true,
   getVersion: () => ipcRenderer.invoke('get-app-version'),
+  quickHostTeam: (params) => ipcRenderer.invoke('quick-host-team', params),
   getSystemInfo: () => ipcRenderer.invoke('get-system-info'),
   getUserDataPath: () => ipcRenderer.invoke('get-userdata-path'),
   getBackendStatus: () => ipcRenderer.invoke('get-backend-status'),

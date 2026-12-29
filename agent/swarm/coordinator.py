@@ -615,6 +615,8 @@ class SwarmCoordinator:
                     "model_id": model_id,
                     "enabled": enabled,
                     "connection_status": connection_status,
+                    "last_tested_at": (llm_cfg.get("last_tested_at", 0) if isinstance(llm_cfg, dict)
+                                       else getattr(llm_cfg, "last_tested_at", 0)),
                 }
 
                 # Task counts for this agent
@@ -646,6 +648,7 @@ class SwarmCoordinator:
                     "memory_percent": mem_pct,
                     "memory_mb": mem_mb,
                     "telemetry": telemetry_dict,
+                    "monitor_only": meta.get("monitor_only") is True,
                     "last_heartbeat": last_time,
                     "heartbeat_age_seconds": round(now - last_time, 1) if last_time else None,
                     "llm_status": llm_summary,
@@ -700,6 +703,8 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
             "/api/team/create",
             "/api/team/login",
             "/api/team/join",
+            "/api/team/quick-host",
+            "/api/team/redeem-invite",
         ) or request.endpoint in (
             "swarm_coordinator.healthz_endpoint",
             "swarm_coordinator.root_endpoint",
@@ -812,7 +817,8 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
             }), 401
 
         # If coordinator has no auth required at all (mock/in-memory test mode for general swarm endpoints)
-        if not coordinator.auth_token and not coordinator.operator_token and not coordinator.agent_tokens:
+        if (not coordinator.auth_token and not coordinator.operator_token and not coordinator.agent_tokens
+                and not coordinator.team_manager.is_invite_only(coordinator.team_id)):
             g.authenticated_role = AgentRole.OPERATOR
             g.authenticated_agent_id = "operator"
             g.authenticated_username = "operator"
@@ -927,6 +933,8 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
         session_token = request.headers.get("X-Session-Token") or data.get("session_token")
         member_session = coordinator.team_manager.verify_session(session_token) if session_token else None
         login_session = coordinator.get_active_session(session_token) if session_token else None
+        if not member_session and coordinator.team_manager.is_invite_only(team_id):
+            return jsonify({"error": "Forbidden", "message": "Sign in to this team before starting an agent."}), 403
 
         if member_session:
             if member_session.get("agent_id") != agent_id:
@@ -1072,6 +1080,7 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
         data.setdefault("team_id", coordinator.team_id)
         if "telemetry" in data:
             data.setdefault("metadata", {})["telemetry"] = data["telemetry"]
+        data.setdefault("metadata", {})["monitor_only"] = data.get("monitor_only") is True
         hb = AgentHeartbeat.from_dict(data)
         res = coordinator.record_heartbeat(hb)
         return jsonify(res)
@@ -1332,10 +1341,7 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
         all_tasks = coordinator.task_manager.get_all_tasks()
         agent_tasks = [t.to_dict() for t in all_tasks if t.assigned_agent_id == agent_id]
 
-        recent_actions = coordinator.db_manager.get_recent_actions(limit=25)
-        agent_actions = [a for a in recent_actions if a.get("target") == agent_id or a.get("details", {}).get("agent_id") == agent_id]
-        if not agent_actions:
-            agent_actions = recent_actions[:10]
+        agent_actions = coordinator.db_manager.get_recent_actions(limit=25, agent_id=agent_id)
 
         recent_notifications = coordinator.db_manager.get_notifications(limit=30)
         agent_notifs = [n for n in recent_notifications if n.get("agent_id") == agent_id]
@@ -1747,6 +1753,52 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
         except ValueError as ve:
             return jsonify({"error": "Bad Request", "message": str(ve)}), 400
 
+    @bp.route("/api/team/quick-host", methods=["POST"])
+    def team_quick_host_endpoint():
+        if request.remote_addr not in ("127.0.0.1", "::1") or request.headers.get("Origin"):
+            return jsonify({"message": "Create the team from the desktop on the coordinator PC."}), 403
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"message": "Enter a team name and username."}), 400
+        name, username = data.get("team_name"), data.get("username")
+        if (not isinstance(name, str) or not 3 <= len(name.strip()) <= 50
+                or not isinstance(username, str) or not 3 <= len(username.strip()) <= 30):
+            return jsonify({"message": "Use 3–50 characters for the team and 3–30 for your username."}), 400
+        key = secrets.token_urlsafe(32)
+        try:
+            result = coordinator.team_manager.create_team(
+                coordinator.team_id, name, username, key, invite_only=True,
+            )
+        except ValueError as exc:
+            return jsonify({"message": str(exc)}), 400
+        return jsonify({**result, "sign_in_key": key}), 201
+
+    @bp.route("/api/team/invites", methods=["POST"])
+    def team_invite_endpoint():
+        member = g.get("team_member")
+        if not member or member["role"] != "LEADER":
+            return jsonify({"message": "Only the signed-in team host can create invites."}), 403
+        try:
+            return jsonify(coordinator.team_manager.create_invite(member["team_id"])), 201
+        except ValueError as exc:
+            return jsonify({"message": str(exc)}), 400
+
+    @bp.route("/api/team/redeem-invite", methods=["POST"])
+    def team_redeem_invite_endpoint():
+        data = request.get_json(silent=True) or {}
+        if not isinstance(data, dict):
+            return jsonify({"message": "Enter your username and invite code."}), 400
+        code, username = data.get("invite_code"), data.get("username")
+        if (not isinstance(code, str) or len(code.strip()) != 32
+                or not isinstance(username, str) or not 3 <= len(username.strip()) <= 30):
+            return jsonify({"message": "Enter a valid invite and a username of 3–30 characters."}), 400
+        key = secrets.token_urlsafe(32)
+        try:
+            result = coordinator.team_manager.join_team("", username, key, invite_code=code)
+        except ValueError as exc:
+            return jsonify({"message": str(exc)}), 400
+        return jsonify({**result, "sign_in_key": key}), 201
+
     @bp.route("/api/team/login", methods=["POST"])
     def team_login_endpoint():
         data = request.get_json(force=True) or {}
@@ -1795,7 +1847,8 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
 
     @bp.route("/api/team/members", methods=["GET"])
     def team_members_endpoint():
-        team_id = request.args.get("team_id", coordinator.team_id)
+        member = g.get("team_member")
+        team_id = member["team_id"] if member else request.args.get("team_id", coordinator.team_id)
         members = coordinator.team_manager.list_team_members(team_id)
         return jsonify({"team_id": team_id, "members": members})
 
@@ -1875,6 +1928,25 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
             return jsonify({"error": "Forbidden", "message": str(pe)}), 403
         except ValueError as ve:
             return jsonify({"error": "Bad Request", "message": str(ve)}), 400
+
+    @bp.route("/api/team/flag", methods=["POST"])
+    def team_flag_endpoint():
+        member = g.get("team_member")
+        if not member or member["role"] != "LEADER":
+            return jsonify({"message": "Only the signed-in team host can set the team flag."}), 403
+        data = request.get_json(silent=True)
+        try:
+            flag = data.get("flag") if isinstance(data, dict) else None
+            count = coordinator.hill_manager.set_team_flag(member["team_id"], flag)
+        except ValueError as exc:
+            return jsonify({"message": str(exc)}), 400
+        if not count:
+            return jsonify({"message": "No hills are configured for this team."}), 404
+        coordinator.db_manager.record_audit_event(
+            event_type="TEAM_FLAG_SET", actor=member["username"], target=member["team_id"],
+            details={"hill_count": count},
+        )
+        return jsonify({"hill_count": count})
 
     @bp.route("/api/hill/<int:hill_id>/flag", methods=["POST"])
     def hill_flag_endpoint(hill_id: int):
@@ -2201,13 +2273,14 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
     @bp.route("/api/competition/<competition_id>/join", methods=["POST"])
     def enroll_competition_team_endpoint(competition_id):
         data = request.get_json(silent=True) or {}
-        team_id = data.get("team_id")
-        if not team_id and g.get("team_member"):
-            team_id = g.team_member.get("team_id")
+        member = g.get("team_member")
+        team_id = member["team_id"] if member else data.get("team_id")
         team_name = data.get("team_name") or team_id
         side = data.get("side", "NEUTRAL")
         if not team_id:
             return jsonify({"error": "Missing team_id"}), 400
+        if coordinator.team_manager.is_invite_only(team_id) and (not member or member["role"] != "LEADER"):
+            return jsonify({"error": "Ask your team host to enroll in this match."}), 403
         ok = coordinator.competition_manager.enroll_team(
             competition_id=competition_id,
             team_id=team_id,

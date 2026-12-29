@@ -6,6 +6,7 @@ export default function HillPortalsView({
   hills,
   onSaveConfig,
   onSetFlag,
+  onSetTeamFlag,
   onVerify,
   hillConfig,
   setHillConfig,
@@ -194,6 +195,12 @@ export default function HillPortalsView({
               <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6, marginBottom: 14 }}>
                 Flags are immediately hashed via SHA-256. Plaintext is never written to disk or returned over the API.
               </p>
+              {user?.role === 'LEADER' && (
+                <button type="button" className="btn btn-secondary" disabled={!flagInput.trim()}
+                  onClick={onSetTeamFlag} style={{ marginBottom: 12 }}>
+                  Set flag for all team hills
+                </button>
+              )}
 
               <div style={{ background: 'var(--bg-subtle)', padding: 12, borderRadius: 6, border: '1px solid var(--border-color)', marginBottom: 16 }}>
                 <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>

@@ -69,6 +69,106 @@ def coordinator_env(tmp_path):
     }
 
 
+def test_passwordless_team_onboarding(tmp_path):
+    import flask
+
+    path = str(tmp_path / "quick_team.db")
+    coordinator = SwarmCoordinator(team_id="quick_team", db_path=path)
+    app = flask.Flask(__name__)
+    app.config["TESTING"] = True
+    app.register_blueprint(create_coordinator_blueprint(coordinator))
+    client = app.test_client()
+    host_data = {"team_name": "Quick Team", "username": "host"}
+
+    assert client.post("/api/team/quick-host", json=host_data,
+                       environ_overrides={"REMOTE_ADDR": "192.0.2.10"}).status_code == 403
+    assert client.post("/api/team/quick-host", json=host_data,
+                       headers={"Origin": "null"}).status_code == 403
+    response = client.post("/api/team/quick-host", json=host_data)
+    assert response.status_code == 201
+    host = response.get_json()
+    host_headers = {"X-Session-Token": host["session_token"]}
+    assert client.get("/api/team/members").status_code == 401
+    assert client.post("/api/swarm/register", json={"agent_id": "agent-01"}).status_code == 403
+    assert [entry["agent_id"] for entry in client.get("/api/team/members", headers=host_headers)
+            .get_json()["members"]] == ["agent-01"]
+    restarted = TeamManager(db_path=path)
+    assert restarted.get_team_management_view("quick_team", "agent-01")["registration_status"] == "COMPLETE"
+    assert client.post("/api/team/join", json={
+        "team_id": "quick_team", "username": "intruder", "password": "password123",
+    }).status_code == 400
+
+    expired = client.post("/api/team/invites", headers=host_headers).get_json()["invite_code"]
+    with restarted._get_connection() as conn:
+        conn.execute("UPDATE team_invites SET expires_at = 0")
+    assert client.post("/api/team/redeem-invite", json={
+        "username": "expired", "invite_code": expired,
+    }).status_code == 400
+
+    spare = client.post("/api/team/invites", headers=host_headers).get_json()["invite_code"]
+    for i in range(2, 5):
+        invite = client.post("/api/team/invites", headers=host_headers)
+        assert invite.status_code == 201
+        payload = {"username": f"member{i}", "invite_code": invite.get_json()["invite_code"]}
+        joined = client.post("/api/team/redeem-invite", json=payload)
+        assert joined.status_code == 201
+        member = joined.get_json()
+        assert member["agent_id"] == f"agent-0{i}"
+        assert client.post("/api/team/redeem-invite", json={**payload, "username": "another"}).status_code == 400
+        assert client.post("/api/team/invites", headers={
+            "X-Session-Token": member["session_token"],
+        }).status_code == 403
+        assert client.post("/api/team/login", json={
+            "username": member["username"], "password": member["sign_in_key"],
+        }).status_code == 200
+    assert client.post("/api/team/invites", headers=host_headers).status_code == 400
+    assert client.post("/api/team/redeem-invite", json={
+        "username": "fifth", "invite_code": spare,
+    }).status_code == 400
+
+
+def test_team_flag_updates_only_team_hills(coordinator_env):
+    client = coordinator_env["client"]
+    db = coordinator_env["db"]
+    with db._get_connection() as conn:
+        conn.execute(
+            "UPDATE hill_configs SET team_id = 'other_team', flag_hash = 'original' WHERE hill_id = 4"
+        )
+        conn.commit()
+    payload = {"flag": "team-flag-demo"}
+    assert client.post("/api/team/flag", json=payload,
+                       headers={"X-Session-Token": coordinator_env["bob_token"]}).status_code == 403
+    result = client.post("/api/team/flag", json=payload,
+                         headers={"X-Session-Token": coordinator_env["alice_token"]})
+    assert result.get_json() == {"hill_count": 3}
+    with db._get_connection() as conn:
+        flags = [row[0] for row in conn.execute("SELECT flag_hash FROM hill_configs ORDER BY hill_id")]
+    assert len(set(flags[:3])) == 1
+    assert len(flags[0]) == 64
+    assert payload["flag"] not in flags
+    assert flags[3] == "original"
+
+
+def test_monitor_only_worker_sends_health_without_task_loop(monkeypatch):
+    from agent.worker_main import RemoteAgentWorker
+
+    worker = RemoteAgentWorker("http://127.0.0.1:5000", "agent-02", monitor_only=True)
+    monkeypatch.setattr(worker, "test_connection", lambda: (True, ""))
+    monkeypatch.setattr(worker, "register", lambda reconnect: True)
+    beats = []
+
+    def send_heartbeat():
+        beats.append(worker.agent_id)
+        worker._stop_event.set()
+        return True
+
+    monkeypatch.setattr(worker, "send_heartbeat", send_heartbeat)
+    monkeypatch.setattr(worker, "sync_phase", lambda: pytest.fail("Monitor requested a phase"))
+    monkeypatch.setattr(worker, "request_task", lambda: pytest.fail("Monitor requested a task"))
+    worker.run()
+    assert beats == ["agent-02"]
+
+
 class TestRealTimeAgentMonitoring:
     """Verifies agent connection states, telemetry masking, LLM configuration, and inspection RBAC."""
 
@@ -172,6 +272,10 @@ class TestRealTimeAgentMonitoring:
         bob_token = coordinator_env["bob_token"]      # Specialist (agent-02)
 
         # Leader can view any agent
+        db = coordinator_env["db"]
+        db.record_action("hold", "hill", "low", "own", agent_id="agent-02")
+        db.record_action("hold", "agent-02", "low", "other", agent_id="agent-01")
+        db.record_action("hold", "agent-02", "low", "unknown", "legacy text")
         res1 = client.get(
             "/api/swarm/agent/agent-02/monitoring",
             headers={"X-Session-Token": alice_token},
@@ -181,7 +285,7 @@ class TestRealTimeAgentMonitoring:
         assert data1["agent_id"] == "agent-02"
         assert "status" in data1
         assert "task_history" in data1
-        assert "execution_logs" in data1
+        assert [row["reasoning"] for row in data1["execution_logs"]] == ["own"]
 
         # Bob can view his own agent
         res2 = client.get(
