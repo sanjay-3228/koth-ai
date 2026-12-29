@@ -147,6 +147,13 @@ body {
   padding: 12px 10px 4px 10px;
 }
 
+.sidebar-nav summary {
+  cursor: pointer;
+  border-top: 1px solid var(--border-color, #e2e8f0);
+  margin-top: 6px;
+  padding-bottom: 10px;
+}
+
 .sidebar-item {
   display: flex;
   align-items: center;

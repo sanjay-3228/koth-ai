@@ -10,174 +10,63 @@ import {
   Bot,
   FileText,
   Lock,
-  Swords,
-  ArrowLeft,
   Bell,
   GitBranch,
 } from 'lucide-react';
+import { viewTitles } from './navigation';
 
-export default function Sidebar({
-  activeView,
-  setActiveView,
-  user,
-  hills,
-  killSwitchActive,
-  onExitToLauncher,
-}) {
+const main = [
+  ['overview', LayoutDashboard], ['hills', Shield], ['agents', Activity],
+  ['tasks', ListTodo], ['coordination', GitBranch], ['notifications', Bell],
+];
+
+export default function Sidebar({ activeView, setActiveView, user, killSwitchActive }) {
   const isLeader = user?.role === 'LEADER';
-  const assignedHill = user?.assigned_hill || user?.hill_id || 1;
-
-  const navItems = [
-    {
-      id: 'overview',
-      label: 'Overview',
-      icon: LayoutDashboard,
-      roleRequired: null,
-    },
-    {
-      id: 'team_mgmt',
-      label: 'Team Management',
-      icon: Users,
-      roleRequired: 'LEADER',
-      badge: isLeader ? '4/4' : 'Locked',
-    },
-    {
-      id: 'hills',
-      label: 'Hill Portals',
-      icon: Shield,
-      roleRequired: null,
-      badge: isLeader ? 'All 4' : `Hill ${assignedHill}`,
-    },
-    {
-      id: 'agents',
-      label: 'Agent Monitoring',
-      icon: Activity,
-      roleRequired: null,
-      badge: '4 Nodes',
-    },
-    {
-      id: 'coordination',
-      label: 'Swarm Coordination',
-      icon: GitBranch,
-      roleRequired: null,
-      badge: '4 Agents',
-    },
-    {
-      id: 'notifications',
-      label: 'Live Event Feed',
-      icon: Bell,
-      roleRequired: null,
-      badge: 'Live',
-    },
-    {
-      id: 'coordinator',
-      label: 'Coordinator',
-      icon: Cpu,
-      roleRequired: null,
-    },
-    {
-      id: 'tasks',
-      label: 'Task Management',
-      icon: ListTodo,
-      roleRequired: null,
-    },
-    {
-      id: 'competition',
-      label: 'Competition Config',
-      icon: Trophy,
-      roleRequired: null,
-    },
-    {
-      id: 'llm',
-      label: 'LLM Settings',
-      icon: Bot,
-      roleRequired: null,
-      badge: user?.agent_id || 'Isolated',
-    },
-    {
-      id: 'audit',
-      label: 'Audit Logs',
-      icon: FileText,
-      roleRequired: null,
-    },
-    {
-      id: 'security',
-      label: 'Security Settings',
-      icon: Lock,
-      roleRequired: null,
-      badge: killSwitchActive ? 'HALTED' : null,
-      badgeColor: killSwitchActive ? 'badge-red' : null,
-    },
+  const settings = [
+    ...(isLeader ? [['team_mgmt', Users]] : []),
+    ['competition', Trophy], ['llm', Bot],
   ];
 
+  function link([id, Icon]) {
+    const active = activeView === id;
+    return (
+      <button key={id} type='button' className={active ? 'sidebar-item active' : 'sidebar-item'}
+        aria-current={active ? 'page' : undefined} onClick={() => setActiveView(id)}>
+        <Icon size={16} aria-hidden='true' />
+        {viewTitles[id]}
+        {id === 'security' && killSwitchActive && (
+          <span className='sidebar-item-badge badge-red'>HALTED</span>
+        )}
+      </button>
+    );
+  }
+
+  function group(label, items) {
+    const selected = items.some(([id]) => id === activeView);
+    return (
+      <details key={label + selected} open={selected}>
+        <summary className='sidebar-section-title'>{label}</summary>
+        {items.map(link)}
+      </details>
+    );
+  }
+
   return (
-    <aside className="sidebar">
-      {/* Brand Header */}
-      <div className="sidebar-header">
-        <div className="sidebar-logo">
-          <div className="sidebar-logo-icon">
-            <Shield size={16} strokeWidth={2.5} />
-          </div>
-          <span>KOTH Command</span>
+    <aside className='sidebar'>
+      <div className='sidebar-header'>
+        <div className='sidebar-logo'>
+          <div className='sidebar-logo-icon'><Shield size={16} /></div>
+          KOTH Command
         </div>
       </div>
-
-      {/* Navigation List */}
-      <nav className="sidebar-nav">
-        <div className="sidebar-section-title">Operations</div>
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeView === item.id;
-          const isRestricted = item.roleRequired === 'LEADER' && !isLeader;
-
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className={`sidebar-item ${isActive ? 'active' : ''}`}
-              onClick={() => setActiveView(item.id)}
-              title={isRestricted ? 'Restricted to Team Leader' : item.label}
-            >
-              <span className="sidebar-item-icon">
-                <Icon size={16} strokeWidth={isActive ? 2.2 : 1.8} />
-              </span>
-              <span>{item.label}</span>
-              {item.badge && (
-                <span
-                  className={`sidebar-item-badge ${item.badgeColor || ''}`}
-                  style={{
-                    backgroundColor: item.badgeColor ? undefined : isRestricted ? '#FEF2F2' : undefined,
-                    color: item.badgeColor ? undefined : isRestricted ? '#DC5555' : undefined,
-                  }}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      <nav className='sidebar-nav' aria-label='Workspace'>
+        <div className='sidebar-section-title'>Competition</div>
+        {main.map(link)}
+        {link(['security', Lock])}
+        {group('Control & review', [['coordinator', Cpu], ['audit', FileText]])}
+        {group('Settings', settings)}
       </nav>
-
-      {/* User Footer Profile */}
-      <div className="sidebar-footer">
-        {onExitToLauncher && (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={onExitToLauncher}
-            style={{
-              width: '100%',
-              marginBottom: 10,
-              fontSize: 12,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <ArrowLeft size={13} /> Exit to Launcher
-          </button>
-        )}
+      <div className='sidebar-footer'>
         <div className="user-profile-card">
           <div className="user-avatar">
             {(user?.full_name || user?.username || 'U')[0].toUpperCase()}
@@ -191,7 +80,7 @@ export default function Sidebar({
                 {user?.role || 'MEMBER'}
               </span>
               {' · '}
-              <span>{user?.agent_id || 'agent-01'}</span>
+              <span>{user?.agent_id || 'Unassigned'}</span>
             </div>
           </div>
         </div>

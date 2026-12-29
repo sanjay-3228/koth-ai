@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import TeamInvite from './TeamInvite';
 import {
   Shield,
   Trophy,
@@ -25,6 +26,8 @@ export default function CompetitionLauncher({
   headers,
   user,
   onLaunchWorkspace,
+  onTeamAccess,
+  resumeMatch,
   onOpenServerModal,
 }) {
   // Navigation states: 'landing' | 'format_select' | 'wizard' | 'lobby' | 'join_modal'
@@ -67,6 +70,10 @@ export default function CompetitionLauncher({
   }, [fetchCompetitions]);
 
   const handleSelectMode = (mode) => {
+    if (onTeamAccess) {
+      onTeamAccess();
+      return;
+    }
     setSelectedMode(mode);
     setSelectedFormat(mode === 'KOTH' ? 'SINGLE_HILL' : 'CLASSIC');
     setScreen('wizard');
@@ -80,17 +87,29 @@ export default function CompetitionLauncher({
   const handleJoinSubmit = async (e) => {
     e.preventDefault();
     if (!joinCompId.trim()) return;
+    if (onTeamAccess) {
+      onTeamAccess();
+      return;
+    }
     setJoining(true);
     setErrorMsg('');
 
     try {
-      const tid = joinTeamName.toLowerCase().replace(/[^a-z0-9]/g, '_');
-      const res = await fetch(`${coordinatorUrl}/api/competition/${joinCompId.trim()}/join`, {
+      const matchUrl = `${coordinatorUrl}/api/competition/${encodeURIComponent(joinCompId.trim())}`;
+      const access = await fetch(`${matchUrl}/access`, { headers: headers() });
+      if (access.ok) {
+        const match = await fetch(matchUrl, { headers: headers() });
+        if (!match.ok) throw new Error('Unable to open the match.');
+        handleOpenLobby((await match.json()).competition);
+        return;
+      }
+      const tid = user?.team_id || joinTeamName.toLowerCase().replace(/[^a-z0-9]/g, '_');
+      const res = await fetch(`${matchUrl}/join`, {
         method: 'POST',
         headers: headers ? headers() : { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           team_id: tid,
-          team_name: joinTeamName.trim(),
+          team_name: user?.team_name || joinTeamName.trim(),
           side: joinSide,
         }),
       });
@@ -101,7 +120,7 @@ export default function CompetitionLauncher({
       }
 
       // Fetch competition details and open lobby
-      const cRes = await fetch(`${coordinatorUrl}/api/competition/${joinCompId.trim()}`, {
+      const cRes = await fetch(matchUrl, {
         headers: headers ? headers() : { 'Content-Type': 'application/json' },
       });
       if (cRes.ok) {
@@ -145,6 +164,7 @@ export default function CompetitionLauncher({
         coordinatorUrl={coordinatorUrl}
         headers={headers}
         initialMode={selectedMode}
+        team={user}
         initialFormat={selectedFormat}
         onCompetitionCreated={(newComp) => {
           onLaunchWorkspace(newComp);
@@ -362,6 +382,22 @@ export default function CompetitionLauncher({
         </div>
 
         {/* Quick Join Match Section */}
+        {onTeamAccess && (
+          <button type="button" className="btn btn-primary" style={{ marginBottom: 16 }} onClick={onTeamAccess}>
+            Host or join a team
+          </button>
+        )}
+        {user?.role === 'LEADER' && (
+          <div style={{ marginBottom: 16 }}>
+            <TeamInvite coordinatorUrl={coordinatorUrl} headers={headers} />
+          </div>
+        )}
+        {resumeMatch?.competition_id && (
+          <button className="btn btn-primary" style={{ marginBottom: 16 }}
+            onClick={() => onLaunchWorkspace(resumeMatch)}>
+            Resume {resumeMatch.name || resumeMatch.competition_id}
+          </button>
+        )}
         <div className="card" style={{ padding: '16px 20px', marginBottom: 28, background: '#FFFFFF' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -380,7 +416,7 @@ export default function CompetitionLauncher({
               style={{ flex: 2 }}
               required
             />
-            <input
+            {!user && <input
               type="text"
               className="form-input"
               placeholder="Your Team Display Name"
@@ -388,7 +424,7 @@ export default function CompetitionLauncher({
               onChange={(e) => setJoinTeamName(e.target.value)}
               style={{ flex: 2 }}
               required
-            />
+            />}
             <select
               className="form-input"
               value={joinSide}

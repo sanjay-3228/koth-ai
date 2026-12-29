@@ -49,6 +49,7 @@ export default function CompetitionWizard({
   headers,
   initialMode = 'RED_VS_BLUE',
   initialFormat,
+  team,
   onCompetitionCreated,
   onCancel,
 }) {
@@ -201,6 +202,14 @@ export default function CompetitionWizard({
             { team_id: 'bravo_force', name: 'Bravo Force', side: 'NEUTRAL' },
           ];
 
+    if (team?.team_id) {
+      const hostSide = defaultTeams[0].side;
+      const hostTeam = { team_id: team.team_id, name: team.team_name || team.team_id, side: hostSide };
+      const existing = defaultTeams.findIndex((entry) => entry.team_id === team.team_id);
+      if (existing === 1) defaultTeams[1] = { ...hostTeam, side: defaultTeams[1].side };
+      else defaultTeams[0] = hostTeam;
+    }
+
     const formattedHills = hills.map((h, idx) => ({
       hill_id: h.hill_id,
       name: h.name || `Hill ${h.hill_id}`,
@@ -213,9 +222,9 @@ export default function CompetitionWizard({
       flag: `FLAG{hill_${h.hill_id}_${h.environment_type.toLowerCase()}}`,
       initial_owner_team_id:
         mode === 'RED_VS_BLUE' && idx === 0
-          ? 'blue_team'
+          ? defaultTeams[1].team_id
           : mode === 'RED_VS_BLUE' && idx === 1
-          ? 'red_team'
+          ? defaultTeams[0].team_id
           : null,
       initial_owner_side:
         mode === 'RED_VS_BLUE' && idx === 0

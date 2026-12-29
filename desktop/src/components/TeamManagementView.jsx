@@ -1,4 +1,5 @@
 import React from 'react';
+import TeamInvite from './TeamInvite';
 import { Users, AlertTriangle, ShieldCheck, RefreshCw, UserPlus } from 'lucide-react';
 
 export default function TeamManagementView({
@@ -11,6 +12,8 @@ export default function TeamManagementView({
   mgmtError,
   incompleteTeammates,
   setIncompleteTeammates,
+  coordinatorUrl,
+  headers,
 }) {
   const status = teamMgmtData?.registration_status || 'COMPLETE';
   const members = teamMgmtData?.members || [];
@@ -22,11 +25,14 @@ export default function TeamManagementView({
         <div>
           <h1 className="view-title">Team Management & Roster</h1>
           <p className="view-subtitle">
-            Centralized member credentials and fixed 4-agent assignment layout
+            Team roster and hill assignments
           </p>
         </div>
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {isLeader && teamMgmtData && members.length < 4 && (
+            <TeamInvite coordinatorUrl={coordinatorUrl} headers={headers} />
+          )}
           <span className={`badge ${status === 'COMPLETE' ? 'badge-green' : 'badge-yellow'}`}>
             Registration: {status}
           </span>

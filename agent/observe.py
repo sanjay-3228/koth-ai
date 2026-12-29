@@ -323,6 +323,7 @@ def observe_cycle(agent: KothAgent, collector: ObservationCollector, probe_model
         priority=effective_decision.priority,
         reasoning=effective_decision.reasoning,
         details=record.failure_reason or action.action_name,
+        agent_id=agent.config.agent_id,
         model_used=effective_decision.model_used,
         confidence=effective_decision.confidence,
         latency_ms=effective_decision.latency_ms,

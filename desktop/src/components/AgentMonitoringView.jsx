@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Activity,
   Clock,
@@ -18,7 +18,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 
-export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl, headers }) {
+export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl, headers, members = [] }) {
   const [selectedAgentId, setSelectedAgentId] = useState(null);
   const [agentDetail, setAgentDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -31,7 +31,8 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
   const [workerActionError, setWorkerActionError] = useState('');
 
   const agents = swarmStatus?.agents || {};
-  const agentList = ['agent-01', 'agent-02', 'agent-03', 'agent-04'];
+  const canInspect = (aid) => user?.role === 'LEADER' || user?.agent_id === aid;
+  const agentList = members.length ? members.map((member) => member.agent_id) : [user?.agent_id].filter(Boolean);
 
   useEffect(() => {
     let isMounted = true;
@@ -115,13 +116,18 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
     };
   }, [coordinatorUrl]);
 
-  const fetchAgentDetail = useCallback(
-    async (aid) => {
-      if (!aid || !coordinatorUrl) return;
+  useEffect(() => {
+    const aid = selectedAgentId;
+    if (!aid || !coordinatorUrl) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer;
+    setDetailLoading(true);
+    setAgentDetail(null);
+    async function refresh() {
       try {
-        setDetailLoading(true);
-        setDetailError('');
         const res = await fetch(`${coordinatorUrl}/api/swarm/agent/${aid}/monitoring`, {
+          signal,
           headers: headers ? headers() : {},
         });
         if (!res.ok) {
@@ -129,19 +135,29 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
           throw new Error(errData.message || `Failed to fetch details for ${aid}`);
         }
         const data = await res.json();
+        if (signal.aborted) return;
+        setDetailError('');
         setAgentDetail(data);
       } catch (err) {
+        if (signal.aborted) return;
+        setAgentDetail(null);
         setDetailError(err.message);
       } finally {
-        setDetailLoading(false);
+        if (!signal.aborted) {
+          setDetailLoading(false);
+          timer = setTimeout(refresh, 5000);
+        }
       }
-    },
-    [coordinatorUrl, headers]
-  );
+    }
+    refresh();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [selectedAgentId, coordinatorUrl, headers]);
 
   const handleOpenInspector = (aid) => {
     setSelectedAgentId(aid);
-    fetchAgentDetail(aid);
   };
 
   const handleCloseInspector = () => {
@@ -191,7 +207,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
         <div>
           <h1 className="view-title">Real-Time Swarm Node Telemetry & Monitoring</h1>
           <p className="view-subtitle">
-            Live heartbeat signals, CPU/memory telemetry, active LLM status, and task execution progress across the 4-agent swarm
+            Team heartbeat, API test status, and task progress
           </p>
         </div>
       </div>
@@ -249,7 +265,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: '#172536' }}>
-              Connected Agents: {agentList.filter((aid) => agents[aid]?.alive).length}/4
+              Connected Agents: {agentList.filter((aid) => agents[aid]?.alive).length}/{agentList.length}
             </span>
             <button
               type="button"
@@ -423,7 +439,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                 >
                   {workerActionLoading ? <RefreshCw size={13} className="spin" /> : <Activity size={13} />}
-                  Start Local Worker ({user.agent_id})
+                  Start Local Monitor ({user.agent_id})
                 </button>
               )}
             </div>
@@ -525,7 +541,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
                   <Bot size={13} color="#2878C8" />
                   <span>LLM:</span>
                   {llm.enabled ? (
-                    <span style={{ color: '#16A34A', fontWeight: 600 }}>
+                    <span style={{ fontWeight: 600 }}>
                       {llm.provider?.toUpperCase()} ({llm.model_id || 'default'})
                     </span>
                   ) : (
@@ -533,11 +549,18 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
                   )}
                 </div>
 
+                {llm.enabled && (
+                  <div style={{ fontSize: 12, marginBottom: 8 }}>
+                    Last API test: {llm.last_tested_at > 0
+                      ? `${llm.connection_status} · ${new Date(llm.last_tested_at * 1000).toLocaleString()}`
+                      : 'Not tested'}
+                  </div>
+                )}
                 {/* Active Task & Progress */}
                 <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>
                   Task:{' '}
                   <code style={{ fontSize: 11, padding: '1px 4px', background: '#F1F5F9' }}>
-                    {ag.current_task_type || 'IDLE'}
+                    {ag.monitor_only ? 'Local monitoring' : ag.current_task_type || 'IDLE'}
                   </code>
                 </div>
 
@@ -586,7 +609,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
               </div>
 
               {/* Action Button: Inspect Agent Activity */}
-              <button
+              {canInspect(aid) && <button
                 onClick={() => handleOpenInspector(aid)}
                 className="btn btn-outline"
                 style={{
@@ -602,7 +625,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
               >
                 <Activity size={13} />
                 <span>Inspect Agent Activity</span>
-              </button>
+              </button>}
             </div>
           );
         })}
@@ -680,13 +703,13 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
                       {ag.last_heartbeat ? new Date(ag.last_heartbeat * 1000).toLocaleTimeString() : 'Never'}
                     </td>
                     <td>
-                      <button
+                      {canInspect(aid) && <button
                         onClick={() => handleOpenInspector(aid)}
                         className="btn btn-outline"
                         style={{ fontSize: 11, padding: '4px 8px' }}
                       >
                         Inspect
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 );

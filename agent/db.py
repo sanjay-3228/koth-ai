@@ -102,6 +102,7 @@ class DatabaseManager:
                 ("fallback_level", "INTEGER DEFAULT 0"),
                 ("parse_status", "TEXT DEFAULT ''"),
                 ("request_id", "TEXT DEFAULT ''"),
+                ("agent_id", "TEXT"),
             ]:
                 try:
                     cursor.execute(f"ALTER TABLE action_log ADD COLUMN {col} {col_def}")
@@ -443,6 +444,7 @@ class DatabaseManager:
         fallback_level: int = 0,
         parse_status: str = "",
         request_id: str = "",
+        agent_id: Optional[str] = None,
     ) -> int:
         """Persist an action/decision to SQLite including authorization and would_execute flags."""
         ts = timestamp if timestamp is not None else time.time()
@@ -457,17 +459,17 @@ class DatabaseManager:
                 INSERT INTO action_log
                     (timestamp, action_type, target, priority, reasoning, details, model_used, confidence, latency_ms,
                      verification_result, empirical_success, execution_status, authorized, would_execute,
-                     provider, fallback_level, parse_status, request_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     provider, fallback_level, parse_status, request_id, agent_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (ts, action_type, target, priority, reasoning, details, model_used, confidence, latency_ms,
                  verif_str, emp_succ, execution_status, auth_val, exec_val,
-                 provider, fallback_level, parse_status, request_id),
+                 provider, fallback_level, parse_status, request_id, agent_id),
             )
             conn.commit()
             return cursor.lastrowid
 
-    def get_recent_actions(self, limit: int = 20) -> List[Dict[str, Any]]:
+    def get_recent_actions(self, limit: int = 20, agent_id=None) -> List[Dict[str, Any]]:
         """Fetch the most recent actions up to limit (newest first)."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
@@ -477,10 +479,11 @@ class DatabaseManager:
                        model_used, confidence, latency_ms, verification_result, empirical_success,
                        execution_status, authorized, would_execute
                 FROM action_log
+                WHERE ? IS NULL OR agent_id = ?
                 ORDER BY timestamp DESC
                 LIMIT ?
                 """,
-                (limit,),
+                (agent_id, agent_id, limit),
             )
             rows = cursor.fetchall()
             results = []

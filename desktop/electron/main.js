@@ -168,7 +168,8 @@ async function startBackendService() {
     return true;
   }
 
-  const exePath = getBackendExecutablePath();
+  const sourcePython = !app.isPackaged && process.env.KOTH_SOURCE_PYTHON;
+  const exePath = sourcePython ? null : getBackendExecutablePath();
   const logStream = fs.createWriteStream(backendLogFile, { flags: 'a' });
   const startBanner = `\n======================================================\n` +
                       `[KOTH Swarm Coordinator Launch: ${new Date().toISOString()}]\n` +
@@ -196,14 +197,14 @@ async function startBackendService() {
     });
   } else {
     // Development fallback to python
-    console.warn('[KOTH Main] Binary not found. Attempting python backend_main.py fallback...');
+    console.log('[KOTH Main] Starting coordinator from Python source.');
     const pythonScript = path.join(__dirname, '..', '..', 'backend_main.py');
     if (!fs.existsSync(pythonScript)) {
       console.error('[KOTH Main] Neither koth-coordinator.exe nor backend_main.py was found.');
       return false;
     }
     logStream.write(`Fallback Python: ${pythonScript}\n\n`);
-    backendProcess = spawn('python', [pythonScript, ...spawnArgs], {
+    backendProcess = spawn(sourcePython || 'python', [pythonScript, ...spawnArgs], {
       detached: false,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -270,7 +271,8 @@ function startLocalWorkerSubprocess({ coordinatorUrl, agentId, teamId, sessionTo
     return { success: true, message: 'Local worker is already running', pid: localWorkerProcess.pid };
   }
 
-  const workerExe = getAgentWorkerExecutablePath();
+  const sourcePython = !app.isPackaged && process.env.KOTH_SOURCE_PYTHON;
+  const workerExe = sourcePython ? null : getAgentWorkerExecutablePath();
   const workerLogPath = path.join(logsDir, `local_worker_${agentId || 'agent-02'}.log`);
   const workerLogStream = fs.createWriteStream(workerLogPath, { flags: 'a' });
 
@@ -286,12 +288,9 @@ function startLocalWorkerSubprocess({ coordinatorUrl, agentId, teamId, sessionTo
     '--server', coordinatorUrl,
     '--agent', agentId || 'agent-02',
     '--team', teamId || 'null_warriors',
+    '--monitor-only',
   ];
-  if (sessionToken) {
-    spawnArgs.push('--session-token', sessionToken);
-  } else if (token) {
-    spawnArgs.push('--token', token);
-  }
+  const env = { ...process.env, KOTH_WORKER_SESSION: sessionToken || token || '' };
 
   try {
     if (workerExe) {
@@ -300,6 +299,7 @@ function startLocalWorkerSubprocess({ coordinatorUrl, agentId, teamId, sessionTo
       localWorkerProcess = spawn(workerExe, spawnArgs, {
         detached: false,
         windowsHide: true,
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } else {
@@ -309,9 +309,10 @@ function startLocalWorkerSubprocess({ coordinatorUrl, agentId, teamId, sessionTo
         throw new Error('Neither koth-agent-worker.exe nor agent_worker_main.py was found.');
       }
       workerLogStream.write(`Fallback Python: ${pythonScript}\nArgs: ${spawnArgs.join(' ')}\n\n`);
-      localWorkerProcess = spawn('python', [pythonScript, ...spawnArgs], {
+      localWorkerProcess = spawn(sourcePython || 'python', [pythonScript, ...spawnArgs], {
         detached: false,
         windowsHide: true,
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     }
@@ -443,6 +444,23 @@ app.on('certificate-error', (event, webContents, url, error, certificate, callba
 
 // IPC Handlers
 ipcMain.handle('get-app-version', () => app.getVersion());
+ipcMain.handle('quick-host-team', async (_event, { coordinatorUrl, teamName, username }) => {
+  const url = new URL('/api/team/quick-host', coordinatorUrl);
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
+      !['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('Create the team on the computer running the coordinator.');
+  }
+  const response = await fetch(url, {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ team_name: teamName, username }),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || 'Unable to create team.');
+  return data;
+});
 ipcMain.handle('get-system-info', () => ({
   platform: process.platform,
   arch: process.arch,

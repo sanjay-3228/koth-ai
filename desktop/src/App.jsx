@@ -16,6 +16,7 @@ import AuthView from './components/AuthView';
 import CompetitionWizard from './components/CompetitionWizard';
 import RedVsBlueWorkspace from './components/RedVsBlueWorkspace';
 import CompetitionLauncher from './components/CompetitionLauncher';
+import QuickTeamAccess from './components/QuickTeamAccess';
 import NotificationFeed from './components/NotificationFeed';
 import MultiAgentCoordinationView from './components/MultiAgentCoordinationView';
 import ServerConnectionModal from './components/ServerConnectionModal';
@@ -76,6 +77,7 @@ export default function App() {
   const [teamId, setTeamId] = useState(() => user?.team_id || '');
   const [teamName, setTeamName] = useState(() => user?.team_name || '');
   const [authError, setAuthError] = useState('');
+  const [showLegacyAuth, setShowLegacyAuth] = useState(false);
 
   // 4-Member Team Registration State
   const [teamRegData, setTeamRegData] = useState({
@@ -222,12 +224,33 @@ export default function App() {
 
   useEffect(() => {
     if (!token) return;
-    fetchData();
-    const interval = setInterval(fetchData, 2000);
-    return () => clearInterval(interval);
+    let stopped = false;
+    let timer;
+    async function refresh() {
+      await fetchData();
+      if (!stopped) timer = setTimeout(refresh, document.hidden ? 8000 : 2000);
+    }
+    refresh();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [token, fetchData]);
 
   // Auth Handlers
+  const connectQuickTeam = (session) => {
+    setToken(session.session_token);
+    setUser(session);
+    setTeamId(session.team_id);
+    setTeamName(session.team_name || '');
+    setMembers([]);
+    setActiveView('overview');
+    sessionStorage.setItem('koth_desktop_token', session.session_token);
+    sessionStorage.setItem('koth_desktop_user', JSON.stringify(session));
+    sessionStorage.setItem('koth_app_layer', 'launcher');
+    setAppLayer('launcher');
+  };
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setAuthError('');
@@ -470,6 +493,24 @@ export default function App() {
     }
   };
 
+  const handleSetTeamFlag = async () => {
+    if (!flagInput.trim()) return;
+    try {
+      const response = await fetch(`${coordinatorUrl}/api/team/flag`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify({ flag: flagInput }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not set team flag.');
+      setFlagInput('');
+      setActionMsg(`Team flag registered for ${data.hill_count} hills.`);
+      fetchData();
+    } catch (err) {
+      setActionMsg(err.message);
+    }
+  };
+
   const handleSetHillFlag = async (hillId) => {
     if (!flagInput) return;
     setActionMsg('');
@@ -520,13 +561,15 @@ export default function App() {
       const res = await fetch(`${coordinatorUrl}/api/competition/${comp.competition_id}/access`, {
         headers: headers(),
       });
-      if (res.status === 403) {
+      if (!res.ok) {
         const data = await res.json();
         alert(`Access Denied: ${data.error || 'Your team is not authorized for this competition.'}`);
         return;
       }
     } catch (err) {
       console.warn('Backend authorization check network error:', err);
+      alert('Unable to verify match access. Check the server connection and try again.');
+      return;
     }
 
     setActiveCompetition(comp);
@@ -548,6 +591,11 @@ export default function App() {
     return (
       <>
         <CompetitionLauncher
+          onTeamAccess={user ? undefined : () => {
+            setShowLegacyAuth(false);
+            setAppLayer('auth');
+          }}
+          resumeMatch={token && user ? activeCompetition : null}
           coordinatorUrl={coordinatorUrl}
           headers={headers}
           user={user}
@@ -571,7 +619,15 @@ export default function App() {
   if (appLayer === 'auth' || !token || !user) {
     return (
       <>
-        <AuthView
+        {!showLegacyAuth ? (
+          <QuickTeamAccess
+            coordinatorUrl={coordinatorUrl}
+            onConnect={connectQuickTeam}
+            onLegacy={() => setShowLegacyAuth(true)}
+            onBack={handleExitToLauncher}
+            onServer={() => setIsServerModalOpen(true)}
+          />
+        ) : <AuthView
           coordinatorUrl={coordinatorUrl}
           setCoordinatorUrl={setCoordinatorUrl}
           authMode={authMode}
@@ -593,7 +649,7 @@ export default function App() {
           onJoinTeam={handleJoinTeam}
           onBackToLauncher={handleExitToLauncher}
           onOpenServerModal={() => setIsServerModalOpen(true)}
-        />
+        />}
         <ServerConnectionModal
           isOpen={isServerModalOpen}
           isFirstLaunch={isFirstLaunch}
@@ -645,9 +701,7 @@ export default function App() {
         activeView={activeView}
         setActiveView={setActiveView}
         user={user}
-        hills={hills}
         killSwitchActive={killSwitchActive}
-        onExitToLauncher={handleExitToLauncher}
       />
 
       {/* Main Content Area */}
@@ -674,6 +728,7 @@ export default function App() {
         <div className="content-scroll">
           {activeView === 'overview' && (
             <DashboardView
+              members={members}
               user={user}
               teamName={teamName}
               teamId={teamId}
@@ -691,6 +746,8 @@ export default function App() {
               user={user}
               teamId={teamId}
               teamMgmtData={teamMgmtData}
+              coordinatorUrl={coordinatorUrl}
+              headers={headers}
               onRefresh={fetchTeamMgmt}
               onCompleteRegistration={handleCompleteRegistration}
               mgmtError={mgmtError}
@@ -705,6 +762,7 @@ export default function App() {
               hills={hills}
               onSaveConfig={handleSaveHillConfig}
               onSetFlag={handleSetHillFlag}
+              onSetTeamFlag={handleSetTeamFlag}
               onVerify={handleTriggerVerify}
               hillConfig={hillConfig}
               setHillConfig={setHillConfig}
@@ -716,6 +774,7 @@ export default function App() {
 
           {activeView === 'agents' && (
             <AgentMonitoringView
+              members={members}
               swarmStatus={swarmStatus}
               user={user}
               coordinatorUrl={coordinatorUrl}

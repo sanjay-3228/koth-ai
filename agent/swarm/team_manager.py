@@ -22,6 +22,7 @@ import re
 import secrets
 import sqlite3
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -199,10 +200,19 @@ class TeamManager:
                 cur.execute("ALTER TABLE team_members ADD COLUMN last_login REAL DEFAULT 0.0")
 
             # Explicitly mark legacy leader-only teams as INCOMPLETE without generating fake accounts
+            if "invite_only" not in team_cols:
+                cur.execute("ALTER TABLE teams ADD COLUMN invite_only INTEGER NOT NULL DEFAULT 0")
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS team_invites (
+                    code_hash TEXT PRIMARY KEY,
+                    team_id TEXT NOT NULL,
+                    expires_at REAL NOT NULL
+                )
+            """)
             cur.execute(
                 """
                 UPDATE teams SET registration_status = 'INCOMPLETE'
-                WHERE team_id IN (
+                WHERE invite_only = 0 AND team_id IN (
                     SELECT t.team_id FROM teams t
                     LEFT JOIN team_members m ON t.team_id = m.team_id
                     GROUP BY t.team_id
@@ -367,6 +377,8 @@ class TeamManager:
             cur = conn.cursor()
             cur.execute("BEGIN IMMEDIATE")
             try:
+                if cur.execute("SELECT 1 FROM teams WHERE invite_only = 1").fetchone():
+                    raise ValueError("This coordinator already hosts an invite-only team.")
                 # 1. Uniqueness check for team
                 cur.execute("SELECT team_id FROM teams WHERE team_id = ?", (team_id,))
                 if cur.fetchone():
@@ -598,6 +610,7 @@ class TeamManager:
                 "description": team_dict.get("description", ""),
                 "competition_id": team_dict.get("competition_id", ""),
                 "registration_status": team_dict.get("registration_status", "COMPLETE"),
+                "invite_only": bool(team_dict.get("invite_only")),
                 "created_at": team_dict.get("created_at"),
                 "leader": leader,
                 "teammates": teammates,
@@ -618,6 +631,7 @@ class TeamManager:
         description: str = "",
         competition_id: str = "",
         teammates: Optional[List[Dict[str, Any]]] = None,
+        invite_only: bool = False,
     ) -> Dict[str, Any]:
         """Create team; if teammates provided, performs complete 4-member registration."""
         if teammates and len(teammates) == 3:
@@ -651,6 +665,12 @@ class TeamManager:
 
         with self._get_connection() as conn:
             cur = conn.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            if invite_only:
+                if cur.execute("SELECT 1 FROM teams LIMIT 1").fetchone():
+                    raise ValueError("This coordinator already hosts a team. Ask its host for an invite.")
+            elif cur.execute("SELECT 1 FROM teams WHERE invite_only = 1").fetchone():
+                raise ValueError("This coordinator already hosts an invite-only team.")
             cur.execute("SELECT team_id FROM teams WHERE team_id = ?", (clean_team_id,))
             if cur.fetchone():
                 raise ValueError(f"Team '{clean_team_id}' already exists.")
@@ -659,10 +679,11 @@ class TeamManager:
             cur.execute(
                 """
                 INSERT INTO teams 
-                (team_id, team_name, leader_username, description, competition_id, registration_status, created_at) 
-                VALUES (?, ?, ?, ?, ?, 'INCOMPLETE', ?)
+                (team_id, team_name, leader_username, description, competition_id, registration_status, created_at, invite_only)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (clean_team_id, clean_team_name, clean_username, description, competition_id, now),
+                (clean_team_id, clean_team_name, clean_username, description, competition_id,
+                 "COMPLETE" if invite_only else "INCOMPLETE", now, invite_only),
             )
 
             # Register Leader as agent-01, Hill 1
@@ -688,15 +709,10 @@ class TeamManager:
                     (hill_id, clean_team_id, f"Hill {hill_id}", HILL_AGENT_MAPPING[hill_id], now),
                 )
 
+            session = self.create_session(
+                clean_team_id, clean_username, "agent-01", "LEADER", 1, connection=conn,
+            )
             conn.commit()
-
-        session = self.create_session(
-            team_id=clean_team_id,
-            username=clean_username,
-            agent_id="agent-01",
-            role="LEADER",
-            assigned_hill=1,
-        )
 
         logger.info(f"[TEAM] Team '{clean_team_id}' created by leader '{clean_username}' (agent-01).")
         return {
@@ -712,32 +728,67 @@ class TeamManager:
             "session_token": session["session_token"],
         }
 
+    def is_invite_only(self, team_id: str) -> bool:
+        with self._get_connection() as conn:
+            row = conn.execute("SELECT invite_only FROM teams WHERE team_id = ?", (team_id,)).fetchone()
+            return bool(row and row["invite_only"])
+
+    def create_invite(self, team_id: str) -> Dict[str, Any]:
+        code = secrets.token_urlsafe(24)
+        expires_at = time.time() + 900
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            count = conn.execute(
+                "SELECT COUNT(*) FROM team_members WHERE team_id = ?", (team_id,)
+            ).fetchone()[0]
+            if not 1 <= count < 4:
+                raise ValueError("Invites require an existing team with an open slot.")
+            conn.execute("DELETE FROM team_invites WHERE expires_at <= ?", (time.time(),))
+            conn.execute(
+                "INSERT INTO team_invites VALUES (?, ?, ?)",
+                (hashlib.sha256(code.encode()).hexdigest(), team_id, expires_at),
+            )
+        return {"invite_code": code, "expires_at": expires_at}
+
     def join_team(
         self,
         team_id: str,
         username: str,
         password: str,
+        invite_code: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Join an existing team as the next available teammate (agent-02..agent-04)."""
         clean_team_id = team_id.strip().lower()
         clean_username = username.strip()
 
-        if not clean_team_id or not clean_username:
+        if (not clean_team_id and invite_code is None) or not clean_username:
             raise ValueError("team_id and username cannot be empty.")
         if len(password) < 6:
             raise ValueError("Password must be at least 6 characters.")
 
         with self._get_connection() as conn:
             cur = conn.cursor()
+            cur.execute("BEGIN IMMEDIATE")
+            if invite_code is not None:
+                invite_hash = hashlib.sha256(invite_code.strip().encode()).hexdigest()
+                invite = cur.execute(
+                    "SELECT team_id FROM team_invites WHERE code_hash = ? AND expires_at > ?",
+                    (invite_hash, time.time()),
+                ).fetchone()
+                if not invite:
+                    raise ValueError("Invite is invalid, expired, or already used.")
+                clean_team_id = invite["team_id"]
             # Verify team exists
-            cur.execute("SELECT team_name FROM teams WHERE team_id = ?", (clean_team_id,))
+            cur.execute("SELECT team_name, invite_only FROM teams WHERE team_id = ?", (clean_team_id,))
             team_row = cur.fetchone()
             if not team_row:
                 raise ValueError(f"Team '{clean_team_id}' does not exist.")
+            if team_row["invite_only"] and invite_code is None:
+                raise ValueError("This team requires an invite.")
 
             # Check if username already exists in this team
             cur.execute(
-                "SELECT username FROM team_members WHERE team_id = ? AND username = ?",
+                "SELECT username FROM team_members WHERE team_id = ? AND LOWER(username) = LOWER(?)",
                 (clean_team_id, clean_username),
             )
             if cur.fetchone():
@@ -767,15 +818,13 @@ class TeamManager:
                 """,
                 (clean_team_id, clean_username, pwd_hash, salt, assigned_agent, assigned_hill, now),
             )
+            session = self.create_session(
+                clean_team_id, clean_username, assigned_agent, "TEAMMATE", assigned_hill,
+                connection=conn,
+            )
+            if invite_code is not None:
+                cur.execute("DELETE FROM team_invites WHERE code_hash = ?", (invite_hash,))
             conn.commit()
-
-        session = self.create_session(
-            team_id=clean_team_id,
-            username=clean_username,
-            agent_id=assigned_agent,
-            role="TEAMMATE",
-            assigned_hill=assigned_hill,
-        )
 
         logger.info(
             f"[TEAM] Member '{clean_username}' joined team '{clean_team_id}' -> assigned {assigned_agent} (Hill {assigned_hill})."
@@ -783,6 +832,7 @@ class TeamManager:
         return {
             "success": True,
             "team_id": clean_team_id,
+            "team_name": team_row["team_name"],
             "username": clean_username,
             "agent_id": assigned_agent,
             "role": "TEAMMATE",
@@ -888,13 +938,14 @@ class TeamManager:
         role: str,
         assigned_hill: int,
         ttl_seconds: float = 86400.0,
+        connection: Optional[sqlite3.Connection] = None,
     ) -> Dict[str, Any]:
         """Issue a new session token stored in SQLite."""
         token = secrets.token_hex(32)
         now = time.time()
         expires_at = now + ttl_seconds
 
-        with self._get_connection() as conn:
+        with (nullcontext(connection) if connection is not None else self._get_connection()) as conn:
             cur = conn.cursor()
             cur.execute(
                 """
@@ -904,7 +955,6 @@ class TeamManager:
                 """,
                 (token, team_id, username, agent_id, role, assigned_hill, now, now, expires_at),
             )
-            conn.commit()
 
         return {
             "session_token": token,
