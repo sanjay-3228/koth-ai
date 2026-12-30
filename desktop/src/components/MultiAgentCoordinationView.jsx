@@ -28,10 +28,6 @@ export default function MultiAgentCoordinationView({
   const isLeader = user?.role === 'LEADER' || user?.agent_id === 'agent-01';
 
   // Objective decomposition form state
-  const [objectiveInput, setObjectiveInput] = useState('');
-  const [objectivePhase, setObjectivePhase] = useState('ATTACK');
-  const [isDecomposing, setIsDecomposing] = useState(false);
-  const [objectiveMsg, setObjectiveMsg] = useState('');
 
   // Coordination messages & summary state
   const [summary, setSummary] = useState(null);
@@ -65,7 +61,10 @@ export default function MultiAgentCoordinationView({
       }
 
       // 2. Messages
-      const msgRes = await fetch(`${coordinatorUrl}/api/swarm/coordination/messages?limit=40`, {
+      const messageQuery = new URLSearchParams({ limit: '40' });
+      if (teamId) messageQuery.set('team_id', teamId);
+      if (competitionId) messageQuery.set('competition_id', competitionId);
+      const msgRes = await fetch(`${coordinatorUrl}/api/swarm/coordination/messages?${messageQuery}`, {
         headers: headers ? headers() : {},
       });
       if (msgRes.ok) {
@@ -77,7 +76,7 @@ export default function MultiAgentCoordinationView({
     } finally {
       setLoading(false);
     }
-  }, [coordinatorUrl, headers]);
+  }, [coordinatorUrl, headers, teamId, competitionId]);
 
   useEffect(() => {
     fetchCoordinationData();
@@ -86,33 +85,6 @@ export default function MultiAgentCoordinationView({
   }, [fetchCoordinationData]);
 
   // Handle Objective Decomposition
-  const handleDecomposeObjective = async (e) => {
-    e.preventDefault();
-    if (!objectiveInput.trim()) return;
-    try {
-      setIsDecomposing(true);
-      setObjectiveMsg('');
-      const res = await fetch(`${coordinatorUrl}/api/swarm/coordination/objective`, {
-        method: 'POST',
-        headers: headers ? headers() : {},
-        body: JSON.stringify({
-          objective: objectiveInput,
-          phase: objectivePhase,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Decomposition failed');
-      setObjectiveMsg(`Success: Decomposed into ${data.tasks_created} subtasks across the swarm.`);
-      setObjectiveInput('');
-      fetchCoordinationData();
-    } catch (err) {
-      setObjectiveMsg(`Error: ${err.message}`);
-    } finally {
-      setIsDecomposing(false);
-    }
-  };
-
-  // Handle Send Coordination Message
   const handleSendMessage = async (e) => {
     e.preventDefault();
     if (!msgContent.trim()) return;
@@ -182,7 +154,7 @@ export default function MultiAgentCoordinationView({
         <div>
           <h1 className="view-title">Multi-Agent Swarm Coordination</h1>
           <p className="view-subtitle">
-            Autonomous multi-agent task distribution, objective decomposition, task dependency resolution, and inter-agent synchronization
+            Team messages and assignment status
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -196,77 +168,6 @@ export default function MultiAgentCoordinationView({
             <span>Sync Swarm</span>
           </button>
         </div>
-      </div>
-
-      {/* SECTION A: Objective & Task Decomposition (Leader Control) */}
-      <div className="card" style={{ marginBottom: 20 }}>
-        <div className="card-header">
-          <div className="card-title">
-            <Sparkles size={16} color="#2878C8" />
-            <span>Leader Objective Decomposition Engine</span>
-          </div>
-          <span className={`badge ${isLeader ? 'badge-blue' : 'badge-neutral'}`}>
-            {isLeader ? 'LEADER CONTROL AUTHORIZED' : 'READ-ONLY (SPECIALIST)'}
-          </span>
-        </div>
-
-        {isLeader ? (
-          <form onSubmit={handleDecomposeObjective}>
-            <div style={{ display: 'flex', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 280 }}>
-                <label className="form-label">Competition Strategic Objective</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="e.g., Capture Hill 2 web portal, audit defenses on Hill 1, and patch vulnerable services"
-                  value={objectiveInput}
-                  onChange={(e) => setObjectiveInput(e.target.value)}
-                  disabled={isDecomposing}
-                />
-              </div>
-              <div style={{ width: 140 }}>
-                <label className="form-label">Phase</label>
-                <select
-                  className="form-control"
-                  value={objectivePhase}
-                  onChange={(e) => setObjectivePhase(e.target.value)}
-                  disabled={isDecomposing}
-                >
-                  <option value="ATTACK">ATTACK</option>
-                  <option value="DEFENSE">DEFENSE</option>
-                </select>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  style={{ height: 38, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                  disabled={isDecomposing || !objectiveInput.trim()}
-                >
-                  <Layers size={15} />
-                  <span>{isDecomposing ? 'Decomposing...' : 'Decompose & Assign'}</span>
-                </button>
-              </div>
-            </div>
-
-            {objectiveMsg && (
-              <div
-                style={{
-                  fontSize: 12,
-                  color: objectiveMsg.startsWith('Success') ? '#16A34A' : '#DC2626',
-                  fontWeight: 500,
-                  marginTop: 6,
-                }}
-              >
-                {objectiveMsg}
-              </div>
-            )}
-          </form>
-        ) : (
-          <div style={{ fontSize: 13, color: '#64748B', padding: '10px 0' }}>
-            Swarm objectives are configured and decomposed by Team Leader (agent-01). Your specialist node will automatically receive and execute assigned subtasks.
-          </div>
-        )}
       </div>
 
       {/* SECTION B: 4-Agent Assignment Matrix & Dependencies */}

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -38,6 +38,47 @@ if (!fs.existsSync(logsDir)) {
 const dbPath = path.join(userDataPath, 'koth_swarm.db');
 const backendLogFile = path.join(logsDir, 'coordinator.log');
 const clientConfigFile = path.join(userDataPath, 'client_config.json');
+const lastSessionFile = path.join(userDataPath, 'last_session.dat');
+
+function validateLastSession(value) {
+  if (!value || typeof value !== 'object' ||
+      typeof value.coordinatorUrl !== 'string' ||
+      !/^https?:\/\//.test(value.coordinatorUrl) ||
+      typeof value.username !== 'string' || !value.username ||
+      typeof value.signInKey !== 'string' || !value.signInKey ||
+      (value.competition !== null && value.competition !== undefined &&
+        (typeof value.competition !== 'object' ||
+          typeof value.competition.competition_id !== 'string'))) {
+    throw new Error('Invalid last session details.');
+  }
+  return value;
+}
+
+function saveLastSession(value) {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('Secure storage is unavailable on this computer.');
+  }
+  const data = validateLastSession(value);
+  const encrypted = safeStorage.encryptString(JSON.stringify(data));
+  const temporaryFile = `${lastSessionFile}.tmp`;
+  try {
+    fs.writeFileSync(temporaryFile, encrypted, { mode: 0o600 });
+    fs.renameSync(temporaryFile, lastSessionFile);
+  } catch (error) {
+    if (fs.existsSync(temporaryFile)) fs.unlinkSync(temporaryFile);
+    throw error;
+  }
+}
+
+function getLastSession() {
+  if (!fs.existsSync(lastSessionFile)) return null;
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('Secure storage is unavailable on this computer.');
+  }
+  return validateLastSession(JSON.parse(
+    safeStorage.decryptString(fs.readFileSync(lastSessionFile)),
+  ));
+}
 
 // Client configuration loader and saver
 function loadClientConfig() {
@@ -108,6 +149,7 @@ function getServerNetworkInfo() {
 
 function getBackendExecutablePath() {
   const candidatePaths = [
+    !app.isPackaged && process.env.KOTH_BACKEND_EXE,
     // 1. Packaged Electron resources directory (electron-builder extraResources)
     path.join(process.resourcesPath, 'backend', 'koth-coordinator.exe'),
     // 2. Relative to app path in packaged environment
@@ -119,7 +161,7 @@ function getBackendExecutablePath() {
   ];
 
   for (const candidate of candidatePaths) {
-    if (fs.existsSync(candidate)) {
+    if (candidate && fs.existsSync(candidate)) {
       return candidate;
     }
   }
@@ -146,11 +188,16 @@ function getAgentWorkerExecutablePath() {
   return null;
 }
 
-function checkBackendHealth(url = 'http://127.0.0.1:5000/healthz', timeoutMs = 800) {
+function localCoordinatorUrl() {
+  return `http://127.0.0.1:${currentConfig.serverPort || 5000}`;
+}
+
+function checkBackendHealth(url = `${localCoordinatorUrl()}/healthz`, timeoutMs = 800) {
   return new Promise((resolve) => {
     const isHttps = url.startsWith('https://');
     const client = isHttps ? https : http;
     const req = client.get(url, { timeout: timeoutMs, rejectUnauthorized: false }, (res) => {
+      res.resume();
       resolve(res.statusCode === 200);
     });
     req.on('error', () => resolve(false));
@@ -162,9 +209,10 @@ function checkBackendHealth(url = 'http://127.0.0.1:5000/healthz', timeoutMs = 8
 }
 
 async function startBackendService() {
-  const isAlreadyRunning = await checkBackendHealth();
+  const healthUrl = `${localCoordinatorUrl()}/healthz`;
+  const isAlreadyRunning = await checkBackendHealth(healthUrl);
   if (isAlreadyRunning) {
-    console.log('[KOTH Main] Backend coordinator is already running and healthy on port 5000.');
+    console.log(`[KOTH Main] Backend coordinator is already running at ${healthUrl}.`);
     return true;
   }
 
@@ -216,12 +264,15 @@ async function startBackendService() {
   if (backendProcess.stdout) backendProcess.stdout.pipe(logStream);
   if (backendProcess.stderr) backendProcess.stderr.pipe(logStream);
 
+  let processFailed = false;
   backendProcess.on('error', (err) => {
+    processFailed = true;
     console.error('[KOTH Main] Coordinator process error:', err);
     logStream.write(`[PROCESS ERROR]: ${err.message}\n`);
   });
 
   backendProcess.on('exit', (code, signal) => {
+    processFailed = true;
     console.log(`[KOTH Main] Coordinator exited with code ${code}, signal ${signal}`);
     logStream.write(`[PROCESS EXIT]: Code ${code}, Signal ${signal}\n`);
     backendProcess = null;
@@ -232,7 +283,8 @@ async function startBackendService() {
   const maxPolls = 60; // 60 * 500ms = 30 seconds
   for (let i = 0; i < maxPolls; i++) {
     await new Promise((r) => setTimeout(r, 500));
-    const healthy = await checkBackendHealth();
+    if (processFailed) return false;
+    const healthy = await checkBackendHealth(healthUrl);
     if (healthy) {
       console.log(`[KOTH Main] Backend ready after ${(i + 1) * 0.5}s.`);
       return true;
@@ -408,7 +460,7 @@ function createMainWindow() {
     mainWindow.loadFile(distIndex);
   } else {
     // Fallback to local admin
-    mainWindow.loadURL('http://127.0.0.1:5000/admin');
+    mainWindow.loadURL(`${localCoordinatorUrl()}/admin`);
   }
 
   mainWindow.on('closed', () => {
@@ -444,6 +496,11 @@ app.on('certificate-error', (event, webContents, url, error, certificate, callba
 
 // IPC Handlers
 ipcMain.handle('get-app-version', () => app.getVersion());
+ipcMain.handle('get-last-session', () => getLastSession());
+ipcMain.handle('save-last-session', (_event, value) => saveLastSession(value));
+ipcMain.handle('clear-last-session', () => {
+  if (fs.existsSync(lastSessionFile)) fs.unlinkSync(lastSessionFile);
+});
 ipcMain.handle('quick-host-team', async (_event, { coordinatorUrl, teamName, username }) => {
   const url = new URL('/api/team/quick-host', coordinatorUrl);
   if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
@@ -457,6 +514,9 @@ ipcMain.handle('quick-host-team', async (_event, { coordinatorUrl, teamName, use
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ team_name: teamName, username }),
   });
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error(`The coordinator at ${url.origin} does not support quick hosting (HTTP ${response.status}). Start the updated coordinator and try again.`);
+  }
   const data = await response.json();
   if (!response.ok) throw new Error(data.message || 'Unable to create team.');
   return data;
@@ -572,7 +632,7 @@ app.whenReady().then(async () => {
       dialog.showMessageBoxSync({
         type: 'warning',
         title: 'KOTH Command — Coordinator Notice',
-        message: 'The KOTH Swarm Coordinator could not be started automatically on port 5000.',
+        message: `The KOTH Swarm Coordinator did not become ready at ${localCoordinatorUrl()}.`,
         detail: `Database path: ${dbPath}\nLog path: ${backendLogFile}\n\nThe application will attempt to load the interface in standalone mode.`,
         buttons: ['OK'],
       });

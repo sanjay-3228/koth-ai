@@ -37,7 +37,7 @@ export default function RedVsBlueWorkspace({
   onRefreshCompetition,
   onExitToLauncher,
 }) {
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'teams' | 'hills' | 'controlled' | 'opponent' | 'attack' | 'defense' | 'agents' | 'tasks' | 'history' | 'scoring' | 'audit'
+  const [activeTab, setActiveTab] = useState('hills'); // 'overview' | 'teams' | 'hills' | 'controlled' | 'opponent' | 'attack' | 'defense' | 'agents' | 'tasks' | 'history' | 'scoring' | 'audit'
 
   // Live state
   const [hills, setHills] = useState([]);
@@ -223,20 +223,20 @@ export default function RedVsBlueWorkspace({
   );
 
   const sections = [
-    { id: 'overview', label: '1. Overview', icon: Trophy },
-    { id: 'teams', label: '2. Teams', icon: Swords },
-    { id: 'hills', label: '3. Hill Matrix', icon: Server },
-    { id: 'controlled', label: '4. Controlled Hills', icon: Shield, badge: myControlledHills.length },
-    { id: 'opponent', label: '5. Opponent Hills', icon: Crosshair, badge: opponentHills.length },
-    { id: 'attack', label: '6. Attack Ops', icon: Flame },
-    { id: 'defense', label: '7. Defense Ops', icon: Wrench },
-    { id: 'agents', label: '8. Agent Telemetry', icon: Activity, badge: '4 Nodes' },
-    { id: 'coordination', label: '9. Swarm Coordination', icon: GitBranch, badge: 'Swarm' },
-    { id: 'notifications', label: '10. Live Event Feed', icon: Bell, badge: 'Live' },
-    { id: 'tasks', label: '11. Task Pipeline', icon: ListTodo },
-    { id: 'history', label: '12. Capture Log', icon: Clock },
-    { id: 'scoring', label: '13. Leaderboard', icon: Trophy },
-    { id: 'audit', label: '14. Audit Trail', icon: FileText },
+    { id: 'overview', label: 'Overview', icon: Trophy },
+    { id: 'teams', label: 'Teams', icon: Swords },
+    { id: 'hills', label: 'Hill Matrix', icon: Server },
+    { id: 'controlled', label: 'Controlled Hills', icon: Shield, badge: myControlledHills.length },
+    { id: 'opponent', label: 'Opponent Hills', icon: Crosshair, badge: opponentHills.length },
+    { id: 'attack', label: 'Attack Ops', icon: Flame },
+    { id: 'defense', label: 'Defense Ops', icon: Wrench },
+    { id: 'agents', label: 'Agent Telemetry', icon: Activity, badge: '4 Nodes' },
+    { id: 'coordination', label: 'Swarm Coordination', icon: GitBranch, badge: 'Swarm' },
+    { id: 'notifications', label: 'Live Event Feed', icon: Bell, badge: 'Live' },
+    { id: 'tasks', label: 'Task Pipeline', icon: ListTodo },
+    { id: 'history', label: 'Capture Log', icon: Clock },
+    { id: 'scoring', label: 'Leaderboard', icon: Trophy },
+    { id: 'audit', label: 'Audit Trail', icon: FileText },
   ];
 
   return (
@@ -340,7 +340,7 @@ export default function RedVsBlueWorkspace({
           background: 'var(--panel-bg)',
         }}
       >
-        {sections.map((sec) => {
+        {sections.filter((sec) => ['hills', 'controlled', 'opponent', 'attack', 'defense', 'history', 'scoring'].includes(sec.id)).map((sec) => {
           const Icon = sec.icon;
           const isActive = activeTab === sec.id;
           return (

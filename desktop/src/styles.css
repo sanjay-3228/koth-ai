@@ -15,7 +15,7 @@
    ========================================================================== */
 
 :root {
-  --bg-main: #F4F7FB;
+  --bg-main: #F2F5FC;
   --bg-card: #FFFFFF;
   --bg-subtle: #F8FAFC;
   --bg-light-blue: #EAF3FF;
@@ -25,13 +25,19 @@
   --text-secondary: #64748B;
   --text-muted: #94A3B8;
 
-  --accent-primary-blue: #6BADEB;
-  --accent-interactive-blue: #2878C8;
-  --accent-interactive-hover: #1E64AB;
+  --accent-primary-blue: #6094FA;
+  --accent-interactive-blue: #1D55C7;
+  --accent-interactive-hover: #1743A1;
+  --team-red: #B72040;
+  --team-navy: #111E39;
+  --team-stripe: linear-gradient(90deg, #255ECD 0 49.5%, #BC2546 50.5% 100%);
+  --panel-bg: var(--bg-card);
+  --blue-interactive: var(--accent-interactive-blue);
+  --blue-bg-light: var(--bg-light-blue);
 
   --border-color: #E2E8F0;
   --border-subtle: #EDF2F7;
-  --border-focus: #2878C8;
+  --border-focus: #1D55C7;
 
   --color-success: #16A36A;
   --color-success-bg: #E8F8F0;
@@ -210,6 +216,79 @@ body {
   background-color: var(--bg-subtle);
 }
 
+.sidebar {
+  background: linear-gradient(165deg, #172B50, var(--team-navy) 68%);
+  border-right-color: #263B60;
+}
+
+.sidebar-header,
+.sidebar-footer,
+.sidebar-nav summary {
+  border-color: #34476A;
+}
+
+.sidebar-footer {
+  background: #121F39;
+}
+
+.sidebar-logo,
+.sidebar .user-name {
+  color: #F4F7FF;
+}
+
+.sidebar-section-title,
+.sidebar .user-role-line {
+  color: #ADBDDC;
+}
+
+.sidebar-item {
+  color: #DAE5FB;
+}
+
+.sidebar-item:hover {
+  background: #223961;
+  color: #FFFFFF;
+}
+
+.sidebar-item.active {
+  background: #223E70;
+  border-left-color: #F26A85;
+  color: #FFFFFF;
+}
+
+.sidebar-item:focus-visible {
+  outline: 2px solid #9FC2FF;
+  outline-offset: -2px;
+}
+
+.competition-launcher {
+  background:
+    radial-gradient(ellipse at 14% 0%, #DFEBFF, transparent 55%),
+    radial-gradient(ellipse at 88% 0%, #FFE5EB, transparent 54%),
+    var(--bg-main);
+}
+
+.launcher-mark,
+.sidebar-logo-icon {
+  background: linear-gradient(130deg, #2158C6 10%, #374899 50%, #B72040 92%);
+  color: #FFFFFF;
+}
+
+.launcher-mode {
+  background-image: linear-gradient(90deg, #255ECD, #255ECD);
+  background-size: 100% 3px;
+  background-repeat: no-repeat;
+}
+
+.launcher-mode.red-blue-mode {
+  background-image: var(--team-stripe);
+}
+
+.red-blue-mode .mode-icon {
+  background: #FDE7ED;
+  color: var(--team-red);
+}
+
 .user-profile-card {
   display: flex;
   align-items: center;
@@ -268,6 +347,10 @@ body {
   min-height: 56px;
   background-color: var(--bg-card);
   border-bottom: 1px solid var(--border-color);
+  background-image: var(--team-stripe);
+  background-size: 100% 3px;
+  background-position: top;
+  background-repeat: no-repeat;
   display: flex;
   align-items: center;
   justify-content: space-between;

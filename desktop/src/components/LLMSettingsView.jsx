@@ -76,6 +76,7 @@ export default function LLMSettingsView({
       provider: prov,
       endpoint: def.endpoint,
       model_id: def.model,
+      enabled: prov !== 'none',
     }));
   };
 
@@ -88,7 +89,7 @@ export default function LLMSettingsView({
         provider: llmConfig.provider,
         endpoint: llmConfig.endpoint,
         model_id: llmConfig.model_id,
-        enabled: llmConfig.enabled,
+        enabled: llmConfig.provider !== 'none',
       };
       if (newApiKey.trim()) {
         payload.api_key = newApiKey.trim();
@@ -121,11 +122,9 @@ export default function LLMSettingsView({
         provider: llmConfig.provider,
         endpoint: llmConfig.endpoint,
         model_id: llmConfig.model_id,
-        enabled: llmConfig.enabled,
+        enabled: llmConfig.provider !== 'none',
       };
-      if (newApiKey.trim()) {
-        payload.api_key = newApiKey.trim();
-      }
+      if (newApiKey.trim()) payload.api_key = newApiKey.trim();
 
       const res = await fetch(`${coordinatorUrl}/api/agent/${selectedAgent}/llm/test`, {
         method: 'POST',
@@ -160,10 +159,7 @@ export default function LLMSettingsView({
       {/* View Header */}
       <div className="view-header">
         <div>
-          <h1 className="view-title">Agent LLM Settings & Isolation</h1>
-          <p className="view-subtitle">
-            Independent, advisory-only model integrations per agent with zero credential leakage
-          </p>
+          <h1 className="view-title">Agent API Settings</h1>
         </div>
       </div>
 
@@ -189,7 +185,7 @@ export default function LLMSettingsView({
         <div className="card-header">
           <div className="card-title">
             <Bot size={18} />
-            <span>LLM Advisory Configuration: {selectedAgent}</span>
+            <span>Provider settings for {selectedAgent}</span>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <span className={`badge ${statusBadge}`}>
@@ -218,7 +214,7 @@ export default function LLMSettingsView({
         ) : (
           <div>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 16 }}>
-              All LLM recommendations for <strong>{selectedAgent}</strong> are advisory. All task actions must pass deterministic security execution gates.
+              Model recommendations are advisory.
             </p>
 
             {saveStatus && (
@@ -240,7 +236,7 @@ export default function LLMSettingsView({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   {testResult.success ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
                   <span>
-                    {testResult.message} ({testResult.latency_ms}ms)
+                    {testResult.message} ({Math.round(testResult.latency_ms)} ms)
                   </span>
                 </div>
               </div>
@@ -295,21 +291,8 @@ export default function LLMSettingsView({
                   onChange={(e) => setNewApiKey(e.target.value)}
                 />
                 <p style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: -6, marginBottom: 14 }}>
-                  🔒 Zero token leakage: Keys are masked in responses, redacted from logs, and never sent in prompts.
+                  Leave blank to keep the saved API key.
                 </p>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18, marginTop: 10 }}>
-                  <input
-                    type="checkbox"
-                    id={`llm-enable-${selectedAgent}`}
-                    style={{ width: 'auto', margin: 0, cursor: 'pointer' }}
-                    checked={llmConfig.enabled}
-                    onChange={(e) => setLlmConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
-                  />
-                  <label htmlFor={`llm-enable-${selectedAgent}`} style={{ fontSize: 13, cursor: 'pointer', margin: 0 }}>
-                    Enable Advisory Recommendations for {selectedAgent}
-                  </label>
-                </div>
 
                 <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
                   <button

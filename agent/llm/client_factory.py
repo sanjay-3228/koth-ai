@@ -62,9 +62,12 @@ class AgentLLMClient:
                 return self._test_gemini()
             else:
                 return False, f"Unsupported provider '{provider}'.", 0.0
+        except requests.ConnectTimeout:
+            latency = (time.time() - start_time) * 1000.0
+            return False, f"Could not connect to the provider within {self.timeout_seconds:g}s. Check the endpoint and network access from the coordinator.", latency
         except requests.Timeout:
             latency = (time.time() - start_time) * 1000.0
-            return False, f"Connection timed out after {self.timeout_seconds:.1f}s.", latency
+            return False, f"The provider did not respond within {self.timeout_seconds:g}s. Check that the endpoint is running and the model is available.", latency
         except requests.ConnectionError as exc:
             latency = (time.time() - start_time) * 1000.0
             clean_err = redact_secrets(str(exc), [self.config.api_key])

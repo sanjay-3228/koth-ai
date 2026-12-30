@@ -2,7 +2,8 @@
 
 ## Quick Team Setup
 
-In the desktop launcher, select **Host or join a team**. On the computer running
+The launcher opens without a sign-in screen. Browse available matches without
+joining a team, or expand **Team setup** when you want to connect. On the computer running
 the coordinator, choose **Host team** to create a new team with one member.
 The host can create invites from the launcher or the Team Members page. Give
 each teammate the coordinator’s LAN address and their own invite. Invites
@@ -11,9 +12,8 @@ members.
 
 Teammates select **Join with invite**, then enter their username and code.
 Each member receives a private sign-in key to save for later sessions. Choose
-**Sign in with key** to return, or **Existing password account** for a legacy
-account. Quick hosting requires a fresh coordinator database. Existing team
-hosts can sign in and invite teammates into any open slots.
+**Sign in with key** to return. Quick hosting requires a fresh coordinator
+database. Team hosts can invite teammates into any open slots.
 
 The quick team screens require the updated coordinator. For development,
 set the `KOTH_SOURCE_PYTHON` environment variable to the path of a Python

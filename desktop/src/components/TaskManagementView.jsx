@@ -135,7 +135,7 @@ export default function TaskManagementView({ swarmStatus }) {
               {activeLeases.length === 0 && (
                 <tr>
                   <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 18 }}>
-                    No active task leases dispatched. Swarm is idle or awaiting next phase trigger.
+                    No active task leases.
                   </td>
                 </tr>
               )}

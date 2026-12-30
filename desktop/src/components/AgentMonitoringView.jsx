@@ -31,7 +31,8 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
   const [workerActionError, setWorkerActionError] = useState('');
 
   const agents = swarmStatus?.agents || {};
-  const canInspect = (aid) => user?.role === 'LEADER' || user?.agent_id === aid;
+  const canInspect = (aid) => user?.role === 'LEADER' || user?.agent_id === aid
+    || members.some((member) => member.agent_id === aid);
   const agentList = members.length ? members.map((member) => member.agent_id) : [user?.agent_id].filter(Boolean);
 
   useEffect(() => {
@@ -126,7 +127,8 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
     setAgentDetail(null);
     async function refresh() {
       try {
-        const res = await fetch(`${coordinatorUrl}/api/swarm/agent/${aid}/monitoring`, {
+        const detail = user?.role === 'LEADER' || user?.agent_id === aid ? 'monitoring' : 'activity';
+        const res = await fetch(`${coordinatorUrl}/api/swarm/agent/${aid}/${detail}`, {
           signal,
           headers: headers ? headers() : {},
         });
@@ -154,7 +156,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
       controller.abort();
       clearTimeout(timer);
     };
-  }, [selectedAgentId, coordinatorUrl, headers]);
+  }, [selectedAgentId, coordinatorUrl, headers, user?.agent_id, user?.role]);
 
   const handleOpenInspector = (aid) => {
     setSelectedAgentId(aid);
@@ -205,7 +207,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
       {/* View Header */}
       <div className="view-header">
         <div>
-          <h1 className="view-title">Real-Time Swarm Node Telemetry & Monitoring</h1>
+          <h2 className="view-title">Agents</h2>
           <p className="view-subtitle">
             Team heartbeat, API test status, and task progress
           </p>
@@ -272,7 +274,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
               className="btn-outline btn-sm"
               onClick={() => setShowLanDetails(!showLanDetails)}
             >
-              {showLanDetails ? 'Hide Remote PC Setup' : 'Remote 4-PC Setup & Join Commands'}
+              {showLanDetails ? 'Hide LAN setup' : 'LAN setup'}
             </button>
           </div>
         </div>
@@ -624,99 +626,11 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
                 }}
               >
                 <Activity size={13} />
-                <span>Inspect Agent Activity</span>
+                <span>View activity log</span>
               </button>}
             </div>
           );
         })}
-      </div>
-
-      {/* Registry Detail Table */}
-      <div className="card">
-        <div className="card-header">
-          <div className="card-title">
-            <Server size={16} />
-            <span>Swarm Node Registry & Authorized Targets</span>
-          </div>
-          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-            Session TTL: 60s · Autonomous Heartbeat Timeout: 10s
-          </span>
-        </div>
-
-        <div className="table-container">
-          <table>
-            <thead>
-              <tr>
-                <th>Agent Identifier</th>
-                <th>Role & Scope</th>
-                <th>Status</th>
-                <th>Current Target</th>
-                <th>Active Task</th>
-                <th>CPU & Memory</th>
-                <th>LLM Engine</th>
-                <th>Last Heartbeat</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {agentList.map((aid, idx) => {
-                const ag = agents[aid] || {};
-                const isAlive = ag.alive || false;
-                const connState = ag.connection_state || (isAlive ? 'IDLE' : 'OFFLINE');
-                const llm = ag.llm_status || {};
-
-                return (
-                  <tr key={aid}>
-                    <td>
-                      <div style={{ fontWeight: 600, color: '#172536' }}>{aid}</div>
-                      <div style={{ fontSize: 11, color: '#64748B' }}>{ag.username || `Operator 0${idx + 1}`}</div>
-                    </td>
-                    <td>
-                      <span className={`badge ${idx === 0 ? 'badge-blue' : 'badge-neutral'}`}>
-                        {idx === 0 ? 'LEADER' : 'SPECIALIST'}
-                      </span>
-                      <div style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>Hill {idx + 1} Scope</div>
-                    </td>
-                    <td>{getConnectionBadge(connState, isAlive)}</td>
-                    <td>
-                      <code>{ag.current_target || '--'}</code>
-                    </td>
-                    <td>
-                      <code style={{ fontSize: 11 }}>{ag.current_task_type || 'IDLE'}</code>
-                    </td>
-                    <td style={{ fontSize: 12 }}>
-                      <div>CPU: {ag.cpu_percent != null ? `${ag.cpu_percent.toFixed(1)}%` : 'N/A'}</div>
-                      <div style={{ color: '#64748B' }}>
-                        RAM: {ag.memory_mb != null ? `${Math.round(ag.memory_mb)}MB` : 'N/A'}
-                      </div>
-                    </td>
-                    <td style={{ fontSize: 12 }}>
-                      {llm.enabled ? (
-                        <span style={{ color: '#16A34A', fontWeight: 500 }}>
-                          {llm.provider?.toUpperCase()}
-                        </span>
-                      ) : (
-                        <span style={{ color: '#94A3B8' }}>Local / Non-LLM</span>
-                      )}
-                    </td>
-                    <td style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                      {ag.last_heartbeat ? new Date(ag.last_heartbeat * 1000).toLocaleTimeString() : 'Never'}
-                    </td>
-                    <td>
-                      {canInspect(aid) && <button
-                        onClick={() => handleOpenInspector(aid)}
-                        className="btn btn-outline"
-                        style={{ fontSize: 11, padding: '4px 8px' }}
-                      >
-                        Inspect
-                      </button>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
       </div>
 
       {/* Interactive Agent Inspection Drawer / Modal */}
@@ -842,7 +756,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
                   </div>
 
                   {/* Task Execution History */}
-                  <div style={{ marginBottom: 24 }}>
+                  {!agentDetail.summary_only && <div style={{ marginBottom: 24 }}>
                     <h4 style={{ fontSize: 13, fontWeight: 600, color: '#172536', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
                       <ListTodo size={15} color="#2878C8" />
                       <span>Task Execution History ({agentDetail.task_history?.length || 0})</span>
@@ -887,7 +801,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
                         ))}
                       </div>
                     )}
-                  </div>
+                  </div>}
 
                   {/* Recent Execution Logs */}
                   <div>
@@ -903,7 +817,7 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         {agentDetail.execution_logs.map((log, i) => (
                           <div
-                            key={i}
+                            key={log.id ?? i}
                             style={{
                               padding: '8px 10px',
                               background: '#FAFAFA',
@@ -915,7 +829,8 @@ export default function AgentMonitoringView({ swarmStatus, user, coordinatorUrl,
                           >
                             <span style={{ color: '#2878C8', fontWeight: 600 }}>{log.action_type || 'ACTION'}: </span>
                             <span style={{ color: '#172536' }}>{log.target} </span>
-                            <span style={{ color: '#64748B' }}>({log.reasoning || log.details || 'executed'})</span>
+                            <span style={{ color: '#64748B' }}>{log.execution_status || log.reasoning || log.details || 'Recorded'}</span>
+                            {log.timestamp > 0 && <time style={{ marginLeft: 8 }}>{new Date(log.timestamp * 1000).toLocaleString()}</time>}
                           </div>
                         ))}
                       </div>

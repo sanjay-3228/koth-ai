@@ -287,6 +287,16 @@ class TestRealTimeAgentMonitoring:
         assert "task_history" in data1
         assert [row["reasoning"] for row in data1["execution_logs"]] == ["own"]
 
+        shared = client.get("/api/swarm/agent/agent-01/activity", headers={"X-Session-Token": bob_token})
+        assert shared.status_code == 200
+        summary = shared.get_json()
+        assert summary["summary_only"]
+        assert [row["action_type"] for row in summary["execution_logs"]] == ["hold"]
+        assert "target" not in summary["execution_logs"][0]
+        assert "reasoning" not in summary["execution_logs"][0]
+        assert client.get("/api/swarm/agent/agent-09/activity",
+                          headers={"X-Session-Token": bob_token}).status_code == 404
+
         # Bob can view his own agent
         res2 = client.get(
             "/api/swarm/agent/agent-02/monitoring",

@@ -683,8 +683,30 @@ class SwarmCoordinator:
 
 def create_coordinator_blueprint(coordinator: SwarmCoordinator):
     """Factory for Flask Blueprint to expose REST API for physical LAN operation."""
+    import json
+    import sqlite3
+    from contextlib import closing
+
     from flask import Blueprint, g, jsonify, request
 
+    hill_operations = {}
+    hill_operations_lock = threading.Lock()
+
+    def sample_owned_hill(competition_id, hill_id, team_id, record, stop):
+        while not stop.is_set():
+            hill = next((h for h in coordinator.competition_manager.get_competition_hills(competition_id)
+                         if h.hill_id == hill_id), None)
+            with hill_operations_lock:
+                if stop.is_set():
+                    return
+                if not hill or hill.current_owner_team_id != team_id:
+                    record["log"].append({"at": time.time(), "message": "Stopped: your team no longer owns this hill."})
+                    stop.set()
+                    return
+                message = f"Scoreboard status: {hill.state.value} · Health: {hill.health_status}"
+                record["log"].append({"at": time.time(), "message": message})
+                record["log"] = record["log"][-20:]
+            stop.wait(10)
     bp = Blueprint("swarm_coordinator", __name__)
 
     @bp.before_request
@@ -1322,6 +1344,32 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
     # Participant Features: Agent Monitoring, Event Feed & Swarm Coordination
     # =========================================================================
 
+    @bp.route("/api/swarm/agent/<agent_id>/activity", methods=["GET"])
+    def teammate_activity_endpoint(agent_id: str):
+        member = g.get("team_member")
+        if not member or member["team_id"] != coordinator.team_id:
+            return jsonify({"message": "Sign in to this coordinator's team to view teammate activity."}), 403
+        roster = coordinator.team_manager.get_team_members(member["team_id"])
+        teammate = next((entry for entry in roster if entry["agent_id"] == agent_id), None)
+        if teammate is None:
+            return jsonify({"message": "This agent is not on your team."}), 404
+
+        status = coordinator.get_swarm_status().get("agents", {}).get(agent_id, {})
+        actions = coordinator.db_manager.get_recent_actions(limit=25, agent_id=agent_id)
+        return jsonify({
+            "status": {
+                "username": teammate["username"],
+                "assigned_hill": teammate["assigned_hill"],
+                "connection_state": status.get("connection_state", "OFFLINE"),
+                "heartbeat_age_seconds": status.get("heartbeat_age_seconds"),
+            },
+            "execution_logs": [
+                {key: row.get(key) for key in ("id", "timestamp", "action_type", "execution_status")}
+                for row in actions
+            ],
+            "summary_only": True,
+        })
+
     @bp.route("/api/swarm/agent/<agent_id>/monitoring", methods=["GET"])
     def agent_monitoring_detail_endpoint(agent_id: str):
         # RBAC: Worker can inspect their own agent; Leader / Operator can inspect any agent
@@ -1477,7 +1525,8 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
 
         hill_id = data.get("hill_id")
         task_id = data.get("task_id")
-        team_id = data.get("team_id") or coordinator.team_id
+        member = g.get("team_member") or {}
+        team_id = member.get("team_id") or data.get("team_id") or coordinator.team_id
         comp_id = data.get("competition_id")
         details = data.get("details", {})
 
@@ -1514,7 +1563,8 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
     def get_coordination_messages_endpoint():
         limit = min(int(request.args.get("limit", 50)), 200)
         since_ts = float(request.args.get("since_ts")) if request.args.get("since_ts") else None
-        team_id = request.args.get("team_id") or coordinator.team_id
+        member = g.get("team_member") or {}
+        team_id = member.get("team_id") or request.args.get("team_id") or coordinator.team_id
         comp_id = request.args.get("competition_id")
         agent_id = request.args.get("agent_id")
 
@@ -2100,17 +2150,20 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
             enabled=enabled,
         )
 
-        client = AgentLLMClient(test_cfg, timeout_seconds=6.0)
+        client = AgentLLMClient(test_cfg, timeout_seconds=30.0)
         success, message, latency_ms = client.test_connection()
 
         new_status = "CONNECTED" if success else "FAILED"
         if not enabled:
             new_status = "DISABLED"
-        coordinator.llm_config_manager.update_connection_status(
-            agent_id=agent_id,
-            status=new_status,
-            error_message="" if success else message,
-        )
+        if (provider, endpoint, model_id, test_cfg.api_key, enabled) == (
+            raw_cfg.provider, raw_cfg.endpoint, raw_cfg.model_id, raw_cfg.api_key, raw_cfg.enabled
+        ):
+            coordinator.llm_config_manager.update_connection_status(
+                agent_id=agent_id,
+                status=new_status,
+                error_message="" if success else message,
+            )
 
         coordinator.db_manager.record_audit_event(
             event_type="LLM_CONNECTION_TESTED",
@@ -2326,6 +2379,88 @@ def create_coordinator_blueprint(coordinator: SwarmCoordinator):
 
         safe_hills = [h.to_safe_dict(viewer_team_id=viewer_team_id, viewer_side=viewer_side) for h in hills]
         return jsonify({"hills": safe_hills})
+
+    @bp.route("/api/competition/<competition_id>/hill-operations", methods=["GET", "POST"])
+    def hill_operations_endpoint(competition_id):
+        from urllib.parse import urlsplit
+
+        member = g.get("team_member") or {}
+        team_id = member.get("team_id")
+        if not team_id or not coordinator.competition_manager.get_team(competition_id, team_id):
+            return jsonify({"message": "Join this match to use hill operations."}), 403
+        hills = {hill.hill_id: hill for hill in coordinator.competition_manager.get_competition_hills(competition_id)}
+        scope = (competition_id, team_id)
+        with hill_operations_lock:
+            if scope not in hill_operations:
+                with closing(sqlite3.connect(coordinator.db_manager.db_path)) as connection, connection:
+                    connection.execute("""
+                        CREATE TABLE IF NOT EXISTS team_hill_operations (
+                            competition_id TEXT, team_id TEXT, hill_id INTEGER,
+                            address TEXT, assignment TEXT,
+                            PRIMARY KEY (competition_id, team_id, hill_id)
+                        )
+                    """)
+                    saved = connection.execute(
+                        "SELECT hill_id, address, assignment FROM team_hill_operations "
+                        "WHERE competition_id = ? AND team_id = ?", scope,
+                    ).fetchall()
+                hill_operations[scope] = {
+                    hill_id: {"address": address, "assignment": json.loads(assignment), "log": [], "stop": None}
+                    for hill_id, address, assignment in saved if hill_id in hills
+                }
+            records = hill_operations[scope]
+            if request.method == "POST":
+                data = request.get_json(silent=True)
+                if not isinstance(data, dict) or type(data.get("hill_id")) is not int or data["hill_id"] not in hills:
+                    return jsonify({"message": "Select a hill in this match."}), 400
+                hill_id = data["hill_id"]
+                action = data.get("action")
+                record = records.setdefault(hill_id, {"address": "", "assignment": None, "log": [], "stop": None})
+                monitor = record["stop"]
+                if action == "address":
+                    address = data.get("address")
+                    if not isinstance(address, str) or len(address) > 2048 or any(c.isspace() for c in address):
+                        return jsonify({"message": "Enter a valid hill address."}), 400
+                    try:
+                        parsed = urlsplit(address if "://" in address else "//" + address)
+                        if address and (not parsed.hostname or parsed.username is not None
+                                        or parsed.scheme not in ("", "http", "https") or parsed.query or parsed.fragment):
+                            raise ValueError()
+                        _ = parsed.port
+                    except ValueError:
+                        return jsonify({"message": "Use a host or an HTTP(S) URL without credentials or query parameters."}), 400
+                    record["address"] = address
+                elif action == "assign":
+                    record["assignment"] = {"name": member.get("username") or member.get("agent_id"), "at": time.time()}
+                elif action == "start":
+                    if hills[hill_id].current_owner_team_id != team_id:
+                        return jsonify({"message": "Your team must own this hill to start defense monitoring."}), 403
+                    if monitor is None or monitor.is_set():
+                        stop = threading.Event()
+                        record["stop"] = stop
+                        record["log"] = [{"at": time.time(), "message": "Defense monitoring started."}]
+                        threading.Thread(target=sample_owned_hill,
+                                         args=(competition_id, hill_id, team_id, record, stop), daemon=True).start()
+                elif action == "stop":
+                    if monitor is not None and not monitor.is_set():
+                        monitor.set()
+                        record["log"].append({"at": time.time(), "message": "Defense monitoring stopped."})
+                else:
+                    return jsonify({"message": "Unknown hill operation."}), 400
+                if action in ("address", "assign"):
+                    with closing(sqlite3.connect(coordinator.db_manager.db_path)) as connection, connection:
+                        connection.execute(
+                            "INSERT OR REPLACE INTO team_hill_operations VALUES (?, ?, ?, ?, ?)",
+                            (*scope, hill_id, record["address"], json.dumps(record["assignment"])),
+                        )
+            return jsonify({
+                "hills": [hill.to_safe_dict(viewer_team_id=team_id) for hill in hills.values()],
+                "operations": {
+                    hill_id: {"address": record["address"], "assignment": record["assignment"],
+                              "log": record["log"], "monitoring": bool(record["stop"] and not record["stop"].is_set())}
+                    for hill_id, record in records.items()
+                },
+            })
 
     @bp.route("/api/competition/<competition_id>/hill/<int:hill_id>/notes", methods=["POST"])
     def update_hill_notes_endpoint(competition_id, hill_id):

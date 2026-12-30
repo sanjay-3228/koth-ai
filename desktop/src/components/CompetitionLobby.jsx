@@ -167,7 +167,7 @@ export default function CompetitionLobby({
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-end' }}>
-            {compDetails?.status === 'DRAFT' ? (
+            {compDetails?.status === 'DRAFT' && user?.role === 'LEADER' ? (
               <button
                 className="btn btn-primary"
                 style={{ padding: '12px 24px', fontSize: 14 }}
@@ -177,7 +177,7 @@ export default function CompetitionLobby({
                 <Play size={16} />
                 <span>{starting ? 'Starting Arena...' : 'Start Competition'}</span>
               </button>
-            ) : (
+            ) : onEnterWorkspace && (
               <button
                 className="btn btn-primary"
                 style={{ padding: '12px 28px', fontSize: 15 }}
@@ -386,14 +386,14 @@ export default function CompetitionLobby({
           <ArrowLeft size={16} /> Exit to Launcher
         </button>
 
-        <button
+        {onEnterWorkspace && <button
           className="btn btn-primary"
           style={{ padding: '12px 32px', fontSize: 15 }}
           onClick={() => onEnterWorkspace(compDetails)}
         >
           <span>Enter Operational Workspace</span>
           <ArrowRight size={16} />
-        </button>
+        </button>}
       </div>
     </div>
   );
