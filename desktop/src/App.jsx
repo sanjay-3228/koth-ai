@@ -1,23 +1,20 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Sidebar from './components/Sidebar';
+import CompetitionPanel from './components/CompetitionPanel';
 import Header from './components/Header';
 import EmergencyStopModal from './components/EmergencyStopModal';
+import ActivityView from './components/ActivityView';
 import DashboardView from './components/DashboardView';
 import TeamManagementView from './components/TeamManagementView';
 import HillPortalsView from './components/HillPortalsView';
-import AgentMonitoringView from './components/AgentMonitoringView';
-import CoordinatorView from './components/CoordinatorView';
-import TaskManagementView from './components/TaskManagementView';
+import HillCards from './components/HillCards';
 import CompetitionConfigView from './components/CompetitionConfigView';
 import LLMSettingsView from './components/LLMSettingsView';
-import AuditLogsView from './components/AuditLogsView';
 import SecuritySettingsView from './components/SecuritySettingsView';
-import AuthView from './components/AuthView';
 import CompetitionWizard from './components/CompetitionWizard';
 import RedVsBlueWorkspace from './components/RedVsBlueWorkspace';
 import CompetitionLauncher from './components/CompetitionLauncher';
 import QuickTeamAccess from './components/QuickTeamAccess';
-import NotificationFeed from './components/NotificationFeed';
 import MultiAgentCoordinationView from './components/MultiAgentCoordinationView';
 import ServerConnectionModal from './components/ServerConnectionModal';
 
@@ -27,6 +24,10 @@ export default function App() {
   });
   const [isServerModalOpen, setIsServerModalOpen] = useState(false);
   const [isFirstLaunch, setIsFirstLaunch] = useState(false);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const [restoringSession, setRestoringSession] = useState(Boolean(window.kothDesktop?.getLastSession));
+  const [sessionNotice, setSessionNotice] = useState('');
+  const lastSessionRef = useRef(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -41,12 +42,13 @@ export default function App() {
             setCoordinatorUrl(`${proto}://${h}:${p}`);
             if (!cfg.configured) {
               setIsFirstLaunch(true);
-              setIsServerModalOpen(true);
             }
           }
         }
       } catch (e) {
         console.error('Failed to init client config:', e);
+      } finally {
+        if (isMounted) setConfigLoaded(true);
       }
     };
     initConfig();
@@ -71,36 +73,14 @@ export default function App() {
   });
 
   // Auth form state
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register_team' | 'join_team'
-  const [loginUsername, setLoginUsername] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
   const [teamId, setTeamId] = useState(() => user?.team_id || '');
   const [teamName, setTeamName] = useState(() => user?.team_name || '');
-  const [authError, setAuthError] = useState('');
-  const [showLegacyAuth, setShowLegacyAuth] = useState(false);
-
-  // 4-Member Team Registration State
-  const [teamRegData, setTeamRegData] = useState({
-    team_name: '',
-    team_id: '',
-    description: '',
-    competition_id: '',
-    leader: { full_name: '', username: '', password: '', confirm_password: '' },
-    teammate_1: { full_name: '', username: '', password: '', confirm_password: '' },
-    teammate_2: { full_name: '', username: '', password: '', confirm_password: '' },
-    teammate_3: { full_name: '', username: '', password: '', confirm_password: '' },
-  });
+  const [showTeamAccess, setShowTeamAccess] = useState(false);
 
   // Team Management State
   const [teamMgmtData, setTeamMgmtData] = useState(null);
-  const [mgmtError, setMgmtError] = useState('');
-  const [incompleteTeammates, setIncompleteTeammates] = useState([
-    { full_name: '', username: '', password: '', confirm_password: '' },
-    { full_name: '', username: '', password: '', confirm_password: '' },
-    { full_name: '', username: '', password: '', confirm_password: '' },
-  ]);
 
-  // Top-Level Application Layer: 'launcher' | 'workspace' | 'auth'
+  // Top-Level Application Layer: launcher or workspace
   const [appLayer, setAppLayer] = useState(() => {
     const savedToken = sessionStorage.getItem('koth_desktop_token');
     const savedComp = sessionStorage.getItem('koth_active_comp');
@@ -119,6 +99,71 @@ export default function App() {
     }
   });
 
+  useEffect(() => {
+    if (!configLoaded || !window.kothDesktop?.getLastSession) return;
+    let cancelled = false;
+    async function restore() {
+      try {
+        const saved = await window.kothDesktop.getLastSession();
+        if (!saved || cancelled) return;
+        const response = await fetch(`${saved.coordinatorUrl}/api/team/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: saved.username, password: saved.signInKey }),
+          signal: AbortSignal.timeout(30000),
+        });
+        if (response.status === 401) {
+          await window.kothDesktop.clearLastSession();
+          if (!cancelled) setSessionNotice('Saved sign-in key is no longer valid. Sign in again.');
+          return;
+        }
+        if (!response.ok) throw new Error(`Coordinator returned HTTP ${response.status}`);
+        const session = await response.json();
+        if (cancelled) return;
+        lastSessionRef.current = saved;
+        setCoordinatorUrl(saved.coordinatorUrl);
+        setToken(session.session_token);
+        setUser(session);
+        setTeamId(session.team_id);
+        setTeamName(session.team_name || '');
+        sessionStorage.setItem('koth_desktop_token', session.session_token);
+        sessionStorage.setItem('koth_desktop_user', JSON.stringify(session));
+
+        if (saved.competition?.competition_id) {
+          const access = await fetch(
+            `${saved.coordinatorUrl}/api/competition/${encodeURIComponent(saved.competition.competition_id)}/access`,
+            { headers: { 'X-Session-Token': session.session_token } },
+          );
+          if (cancelled) return;
+          if (access.ok) {
+            setActiveCompetition(saved.competition);
+            sessionStorage.setItem('koth_active_comp', JSON.stringify(saved.competition));
+            sessionStorage.setItem('koth_app_layer', 'workspace');
+            setAppLayer('workspace');
+          } else {
+            lastSessionRef.current = { ...saved, competition: null };
+            await window.kothDesktop.saveLastSession(lastSessionRef.current);
+            setActiveCompetition(null);
+            sessionStorage.removeItem('koth_active_comp');
+            sessionStorage.setItem('koth_app_layer', 'launcher');
+            setAppLayer('launcher');
+          }
+        } else {
+          setActiveCompetition(null);
+          sessionStorage.removeItem('koth_active_comp');
+          sessionStorage.setItem('koth_app_layer', 'launcher');
+          setAppLayer('launcher');
+        }
+      } catch (error) {
+        if (!cancelled) setSessionNotice(`Could not rejoin the last session: ${error.message}. Connect to the team again.`);
+      } finally {
+        if (!cancelled) setRestoringSession(false);
+      }
+    }
+    restore();
+    return () => { cancelled = true; };
+  }, [configLoaded]);
+
   // Dashboard live state
   const [swarmStatus, setSwarmStatus] = useState(null);
   const [hills, setHills] = useState([]);
@@ -133,8 +178,6 @@ export default function App() {
   // Hill form state
   const [hillConfig, setHillConfig] = useState({
     service_name: '',
-    target_host: '',
-    target_port: 80,
     defense_endpoint: '',
   });
   const [flagInput, setFlagInput] = useState('');
@@ -238,12 +281,23 @@ export default function App() {
   }, [token, fetchData]);
 
   // Auth Handlers
-  const connectQuickTeam = (session) => {
+  const connectQuickTeam = (session, signInKey) => {
+    setSessionNotice('');
+    if (signInKey && window.kothDesktop?.saveLastSession) {
+      const saved = { coordinatorUrl, username: session.username, signInKey, competition: null };
+      lastSessionRef.current = saved;
+      window.kothDesktop.saveLastSession(saved).catch((error) => {
+        setSessionNotice(`Could not save automatic rejoin: ${error.message}`);
+      });
+    }
+    setShowTeamAccess(false);
     setToken(session.session_token);
     setUser(session);
     setTeamId(session.team_id);
     setTeamName(session.team_name || '');
     setMembers([]);
+    setActiveCompetition(null);
+    sessionStorage.removeItem('koth_active_comp');
     setActiveView('overview');
     sessionStorage.setItem('koth_desktop_token', session.session_token);
     sessionStorage.setItem('koth_desktop_user', JSON.stringify(session));
@@ -251,153 +305,17 @@ export default function App() {
     setAppLayer('launcher');
   };
 
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    setAuthError('');
-    try {
-      const res = await fetch(`${coordinatorUrl}/api/team/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: loginUsername, password: loginPassword }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Login failed');
-
-      setToken(data.session_token);
-      setUser(data);
-      if (data.team_id) setTeamId(data.team_id);
-      if (data.team_name) setTeamName(data.team_name);
-      sessionStorage.setItem('koth_desktop_token', data.session_token);
-      sessionStorage.setItem('koth_desktop_user', JSON.stringify(data));
-      setActiveView('overview');
-      if (activeCompetition) {
-        sessionStorage.setItem('koth_app_layer', 'workspace');
-        setAppLayer('workspace');
-      } else {
-        sessionStorage.setItem('koth_app_layer', 'launcher');
-        setAppLayer('launcher');
-      }
-      return true;
-    } catch (err) {
-      setAuthError(err.message);
-      return false;
-    }
-  };
-
-  const handleRegisterFourMemberTeam = async (e) => {
-    e.preventDefault();
-    setAuthError('');
-
-    const tName = (teamRegData.team_name || '').trim();
-    if (!tName || tName.length < 3) {
-      setAuthError('Team name must be at least 3 characters.');
-      return;
-    }
-
-    const membersToCheck = [
-      { label: 'Team Leader (Agent 01)', data: teamRegData.leader },
-      { label: 'Teammate 1 (Agent 02)', data: teamRegData.teammate_1 },
-      { label: 'Teammate 2 (Agent 03)', data: teamRegData.teammate_2 },
-      { label: 'Teammate 3 (Agent 04)', data: teamRegData.teammate_3 },
-    ];
-
-    const usernamesSeen = new Set();
-    for (const m of membersToCheck) {
-      const fn = (m.data.full_name || '').trim();
-      const un = (m.data.username || '').trim();
-      const pwd = m.data.password || '';
-      const cpwd = m.data.confirm_password || '';
-
-      if (!fn) {
-        setAuthError(`Full name is required for ${m.label}.`);
-        return;
-      }
-      if (!un || un.length < 3) {
-        setAuthError(`Username for ${m.label} must be at least 3 characters.`);
-        return;
-      }
-      const uNorm = un.toLowerCase();
-      if (usernamesSeen.has(uNorm)) {
-        setAuthError(`Duplicate username '${un}' detected. All four team members must have unique usernames.`);
-        return;
-      }
-      usernamesSeen.add(uNorm);
-
-      if (!pwd || pwd.length < 6) {
-        setAuthError(`Password for ${m.label} must be at least 6 characters.`);
-        return;
-      }
-      if (pwd !== cpwd) {
-        setAuthError(`Password confirmation does not match for ${m.label}.`);
-        return;
-      }
-    }
-
-    try {
-      const res = await fetch(`${coordinatorUrl}/api/team/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(teamRegData),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Team registration failed');
-
-      setToken(data.session_token);
-      const userObj = {
-        ...data,
-        ...data.leader,
-        team_name: data.team_name,
-        role: 'LEADER',
-        agent_id: 'agent-01',
-        hill_id: 1,
-      };
-      setUser(userObj);
-      setTeamId(data.team_id);
-      setTeamName(data.team_name);
-      sessionStorage.setItem('koth_desktop_token', data.session_token);
-      sessionStorage.setItem('koth_desktop_user', JSON.stringify(userObj));
-      setActiveView('overview');
-      if (activeCompetition) {
-        sessionStorage.setItem('koth_app_layer', 'workspace');
-        setAppLayer('workspace');
-      } else {
-        sessionStorage.setItem('koth_app_layer', 'launcher');
-        setAppLayer('launcher');
-      }
-      return true;
-    } catch (err) {
-      setAuthError(err.message);
-      return false;
-    }
-  };
-
-  const handleJoinTeam = async (e) => {
-    e.preventDefault();
-    setAuthError('');
-    try {
-      const res = await fetch(`${coordinatorUrl}/api/team/join`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          team_id: teamId,
-          username: loginUsername,
-          password: loginPassword,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Join failed');
-      await handleLogin(e);
-    } catch (err) {
-      setAuthError(err.message);
-    }
-  };
-
   const handleLogout = async () => {
+    lastSessionRef.current = null;
+    await window.kothDesktop?.clearLastSession?.().catch((error) => {
+      setSessionNotice(`Could not clear the saved sign-in: ${error.message}`);
+    });
     try {
       await fetch(`${coordinatorUrl}/api/team/logout`, { method: 'POST', headers: headers() });
     } catch {}
     setToken('');
     setUser(null);
+    setActiveCompetition(null);
     sessionStorage.removeItem('koth_desktop_token');
     sessionStorage.removeItem('koth_desktop_user');
     sessionStorage.removeItem('koth_active_comp');
@@ -405,44 +323,8 @@ export default function App() {
     setAppLayer('launcher');
   };
 
-  const handleCompleteRegistration = async (e) => {
-    e.preventDefault();
-    setMgmtError('');
-    try {
-      const res = await fetch(`${coordinatorUrl}/api/team/complete-registration`, {
-        method: 'POST',
-        headers: headers(),
-        body: JSON.stringify({
-          team_id: teamId,
-          teammates: incompleteTeammates,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Failed to complete registration');
-      setActionMsg('Team registration completed! All 4 agent portals are now operational.');
-      fetchTeamMgmt();
-      fetchData();
-    } catch (err) {
-      setMgmtError(err.message);
-    }
-  };
 
   // Operations Handlers
-  const handleAdvancePhase = async (phase) => {
-    try {
-      const res = await fetch(`${coordinatorUrl}/api/swarm/phase/advance`, {
-        method: 'POST',
-        headers: headers(),
-        body: JSON.stringify({ phase }),
-      });
-      const data = await res.json();
-      if (!res.ok) alert(data.message || 'Phase transition failed');
-      else fetchData();
-    } catch (err) {
-      alert(`Error: ${err.message}`);
-    }
-  };
-
   const handleEmergencyStop = async (reason) => {
     try {
       const res = await fetch(`${coordinatorUrl}/api/swarm/kill-switch`, {
@@ -550,9 +432,6 @@ export default function App() {
 
     // Check authentication
     if (!token || !user) {
-      setActiveCompetition(comp);
-      sessionStorage.setItem('koth_active_comp', JSON.stringify(comp));
-      setAppLayer('auth');
       return;
     }
 
@@ -573,6 +452,12 @@ export default function App() {
     }
 
     setActiveCompetition(comp);
+    if (lastSessionRef.current) {
+      lastSessionRef.current = { ...lastSessionRef.current, competition: comp };
+      window.kothDesktop.saveLastSession(lastSessionRef.current).catch((error) => {
+        setSessionNotice(`Could not save the last match: ${error.message}`);
+      });
+    }
     sessionStorage.setItem('koth_active_comp', JSON.stringify(comp));
     sessionStorage.setItem('koth_app_layer', 'workspace');
     setAppLayer('workspace');
@@ -580,6 +465,13 @@ export default function App() {
   };
 
   const handleExitToLauncher = () => {
+    setShowTeamAccess(false);
+    if (lastSessionRef.current) {
+      lastSessionRef.current = { ...lastSessionRef.current, competition: null };
+      window.kothDesktop.saveLastSession(lastSessionRef.current).catch((error) => {
+        setSessionNotice(`Could not save the last session: ${error.message}`);
+      });
+    }
     sessionStorage.setItem('koth_app_layer', 'launcher');
     setAppLayer('launcher');
   };
@@ -587,14 +479,28 @@ export default function App() {
   // --------------------------------------------------------------------------
   // LAYER 1 — COMPETITION LAUNCHER (Application Entry Point)
   // --------------------------------------------------------------------------
-  if (appLayer === 'launcher') {
+  if (restoringSession) {
+    return <div className="app-loading" role="status">Rejoining your last session…</div>;
+  }
+  if (appLayer === 'launcher' || !token || !user) {
     return (
       <>
+        {sessionNotice && <p role="alert" style={{ padding: 16 }}>{sessionNotice}</p>}
         <CompetitionLauncher
-          onTeamAccess={user ? undefined : () => {
-            setShowLegacyAuth(false);
-            setAppLayer('auth');
-          }}
+          teamAccess={!user && (
+            <details className="card" style={{ padding: 16, marginBottom: 16 }}
+              open={showTeamAccess} onToggle={(event) => setShowTeamAccess(event.currentTarget.open)}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Team setup</summary>
+              {showTeamAccess && (
+                <QuickTeamAccess
+                  coordinatorUrl={coordinatorUrl}
+                  onConnect={connectQuickTeam}
+                  onBack={() => setShowTeamAccess(false)}
+                  onServer={() => setIsServerModalOpen(true)}
+                />
+              )}
+            </details>
+          )}
           resumeMatch={token && user ? activeCompetition : null}
           coordinatorUrl={coordinatorUrl}
           headers={headers}
@@ -613,84 +519,11 @@ export default function App() {
     );
   }
 
-  // --------------------------------------------------------------------------
-  // AUTHENTICATION & SQUAD ONBOARDING GATEWAY
-  // --------------------------------------------------------------------------
-  if (appLayer === 'auth' || !token || !user) {
-    return (
-      <>
-        {!showLegacyAuth ? (
-          <QuickTeamAccess
-            coordinatorUrl={coordinatorUrl}
-            onConnect={connectQuickTeam}
-            onLegacy={() => setShowLegacyAuth(true)}
-            onBack={handleExitToLauncher}
-            onServer={() => setIsServerModalOpen(true)}
-          />
-        ) : <AuthView
-          coordinatorUrl={coordinatorUrl}
-          setCoordinatorUrl={setCoordinatorUrl}
-          authMode={authMode}
-          setAuthMode={setAuthMode}
-          authError={authError}
-          setAuthError={setAuthError}
-          loginUsername={loginUsername}
-          setLoginUsername={setLoginUsername}
-          loginPassword={loginPassword}
-          setLoginPassword={setLoginPassword}
-          teamId={teamId}
-          setTeamId={setTeamId}
-          teamName={teamName}
-          setTeamName={setTeamName}
-          teamRegData={teamRegData}
-          setTeamRegData={setTeamRegData}
-          onLogin={handleLogin}
-          onRegisterTeam={handleRegisterFourMemberTeam}
-          onJoinTeam={handleJoinTeam}
-          onBackToLauncher={handleExitToLauncher}
-          onOpenServerModal={() => setIsServerModalOpen(true)}
-        />}
-        <ServerConnectionModal
-          isOpen={isServerModalOpen}
-          isFirstLaunch={isFirstLaunch}
-          onClose={() => setIsServerModalOpen(false)}
-          currentUrl={coordinatorUrl}
-          onSaveConfig={handleSaveServerConfig}
-        />
-      </>
-    );
-  }
 
   // --------------------------------------------------------------------------
   // LAYER 2 — OPERATIONAL WORKSPACES
   // --------------------------------------------------------------------------
 
-  // A. Red Team vs Blue Team Operational Workspace
-  if (activeCompetition?.mode === 'RED_VS_BLUE') {
-    return (
-      <>
-        <RedVsBlueWorkspace
-          coordinatorUrl={coordinatorUrl}
-          headers={headers}
-          user={user}
-          competition={activeCompetition}
-          swarmStatus={swarmStatus}
-          teamId={teamId}
-          onRefreshCompetition={fetchData}
-          onExitToLauncher={handleExitToLauncher}
-        />
-        <ServerConnectionModal
-          isOpen={isServerModalOpen}
-          isFirstLaunch={isFirstLaunch}
-          onClose={() => setIsServerModalOpen(false)}
-          currentUrl={coordinatorUrl}
-          onSaveConfig={handleSaveServerConfig}
-        />
-      </>
-    );
-  }
-
-  // B. KOTH Operational Agent Portal (Overview, Hills, Team, Agents, Tasks, Coordinator)
   const isLeader = user.role === 'LEADER';
   const killSwitchActive = swarmStatus?.kill_switch || false;
 
@@ -726,38 +559,40 @@ export default function App() {
 
         {/* View Content Scroll Area */}
         <div className="content-scroll">
+          <div hidden={activeView !== 'competition_panel'}>
+            <CompetitionPanel key={activeCompetition?.competition_id} />
+          </div>
+          {sessionNotice && <p role="alert" className="card" style={{ padding: 16 }}>{sessionNotice}</p>}
           {activeView === 'overview' && (
-            <DashboardView
-              members={members}
-              user={user}
-              teamName={teamName}
-              teamId={teamId}
-              swarmStatus={swarmStatus}
-              hills={hills}
-              auditLogs={auditLogs}
-              onNavigate={setActiveView}
-              onAdvancePhase={handleAdvancePhase}
-            />
+            <DashboardView members={members} user={user} swarmStatus={swarmStatus} hills={hills}
+              competition={activeCompetition} coordinatorUrl={coordinatorUrl} headers={headers} />
           )}
-
           {activeView === 'team_mgmt' && (
             <TeamManagementView
               isLeader={isLeader}
-              user={user}
+              members={members}
               teamId={teamId}
               teamMgmtData={teamMgmtData}
               coordinatorUrl={coordinatorUrl}
               headers={headers}
-              onRefresh={fetchTeamMgmt}
-              onCompleteRegistration={handleCompleteRegistration}
-              mgmtError={mgmtError}
-              incompleteTeammates={incompleteTeammates}
-              setIncompleteTeammates={setIncompleteTeammates}
+              onRefresh={isLeader ? fetchTeamMgmt : fetchData}
             />
           )}
 
+          {activeView === 'hills' && activeCompetition?.competition_id && (
+            <HillCards key={`${teamId}:${activeCompetition.competition_id}`} coordinatorUrl={coordinatorUrl}
+              headers={headers} teamId={teamId} competitionId={activeCompetition.competition_id} />
+          )}
           {activeView === 'hills' && (
-            <HillPortalsView
+            <details className="card">
+              <summary>Match configuration and tools</summary>
+              {
+            activeCompetition?.mode === 'RED_VS_BLUE' ? (
+              <RedVsBlueWorkspace key={activeCompetition.competition_id} coordinatorUrl={coordinatorUrl}
+                headers={headers} user={user} competition={activeCompetition} teamId={teamId}
+                swarmStatus={swarmStatus} onRefreshCompetition={fetchData} />
+            ) : <HillPortalsView
+              key={`${teamId}:${activeCompetition?.competition_id || ''}`}
               user={user}
               hills={hills}
               onSaveConfig={handleSaveHillConfig}
@@ -770,16 +605,8 @@ export default function App() {
               setFlagInput={setFlagInput}
               actionMsg={actionMsg}
             />
-          )}
-
-          {activeView === 'agents' && (
-            <AgentMonitoringView
-              members={members}
-              swarmStatus={swarmStatus}
-              user={user}
-              coordinatorUrl={coordinatorUrl}
-              headers={headers}
-            />
+              }
+            </details>
           )}
 
           {activeView === 'coordination' && (
@@ -793,27 +620,10 @@ export default function App() {
             />
           )}
 
-          {activeView === 'notifications' && (
-            <NotificationFeed
-              coordinatorUrl={coordinatorUrl}
-              headers={headers}
-              teamId={teamId}
+          {activeView === 'activity' && (
+            <ActivityView coordinatorUrl={coordinatorUrl} headers={headers} teamId={teamId}
               competitionId={activeCompetition?.competition_id || teamMgmtData?.competition_id}
-            />
-          )}
-
-          {activeView === 'coordinator' && (
-            <CoordinatorView
-              swarmStatus={swarmStatus}
-              user={user}
-              onAdvancePhase={handleAdvancePhase}
-            />
-          )}
-
-          {activeView === 'tasks' && (
-            <TaskManagementView
-              swarmStatus={swarmStatus}
-            />
+              swarmStatus={swarmStatus} auditLogs={auditLogs} onRefresh={fetchData} />
           )}
 
           {activeView === 'competition' && (
@@ -837,13 +647,6 @@ export default function App() {
               user={user}
               coordinatorUrl={coordinatorUrl}
               headers={headers}
-            />
-          )}
-
-          {activeView === 'audit' && (
-            <AuditLogsView
-              auditLogs={auditLogs}
-              onRefresh={fetchData}
             />
           )}
 

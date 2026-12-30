@@ -123,28 +123,7 @@ export default function HillPortalsView({
                 onChange={(e) => setHillConfig((c) => ({ ...c, service_name: e.target.value }))}
               />
 
-              <div style={{ display: 'flex', gap: 10 }}>
-                <div style={{ flex: 2 }}>
-                  <label htmlFor="target-host">Target Host (LAN IP)</label>
-                  <input
-                    id="target-host"
-                    type="text"
-                    placeholder="10.254.254.11"
-                    defaultValue={hill?.target_host || ''}
-                    onChange={(e) => setHillConfig((c) => ({ ...c, target_host: e.target.value }))}
-                  />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <label htmlFor="target-port">Target Port</label>
-                  <input
-                    id="target-port"
-                    type="number"
-                    placeholder="80"
-                    defaultValue={hill?.target_port || 80}
-                    onChange={(e) => setHillConfig((c) => ({ ...c, target_port: parseInt(e.target.value) || 80 }))}
-                  />
-                </div>
-              </div>
+              <p>Set the hill URL or LAN address under <a href="#match-hills">Match hills</a>.</p>
 
               <label htmlFor="defense-endpoint">Defense Verification Endpoint</label>
               <input

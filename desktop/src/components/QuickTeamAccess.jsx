@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-export default function QuickTeamAccess({ coordinatorUrl, onConnect, onLegacy, onBack, onServer }) {
+export default function QuickTeamAccess({ coordinatorUrl, onConnect, onBack, onServer }) {
   const [mode, setMode] = useState('join');
   const [username, setUsername] = useState('');
   const [teamName, setTeamName] = useState('');
@@ -29,11 +29,14 @@ export default function QuickTeamAccess({ coordinatorUrl, onConnect, onLegacy, o
             ? { username, invite_code: code.trim() }
             : { username, password: code.trim() }),
         });
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+          throw new Error(`The coordinator returned an unexpected response (HTTP ${response.status}). Check the server address and version.`);
+        }
         data = await response.json();
         if (!response.ok) throw new Error(data.message || 'Unable to connect.');
       }
       if (data.sign_in_key) setAccess(data);
-      else onConnect(data);
+      else onConnect(data, code.trim());
     } catch (err) {
       setError(err.message);
     } finally {
@@ -42,8 +45,7 @@ export default function QuickTeamAccess({ coordinatorUrl, onConnect, onLegacy, o
   }
 
   return (
-    <main className="content-container" style={{ maxWidth: 580, margin: '48px auto' }}>
-      <div className="card" style={{ padding: 24 }}>
+    <div style={{ maxWidth: 580, paddingTop: 16 }}>
         {access ? (
           <>
             <h1 className="view-title">Save your sign-in key</h1>
@@ -53,12 +55,11 @@ export default function QuickTeamAccess({ coordinatorUrl, onConnect, onLegacy, o
               onFocus={(event) => event.target.select()} />
             <button type="button" className="btn btn-primary" onClick={() => {
               const { sign_in_key, ...session } = access;
-              onConnect(session);
+              onConnect(session, sign_in_key);
             }}>Continue to team</button>
           </>
         ) : (
           <>
-            <h1 className="view-title">Connect to a team</h1>
             <p><button type="button" className="btn btn-secondary" onClick={onServer}>Server</button> {coordinatorUrl}</p>
             <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
               {[['join', 'Join with invite'], ['host', 'Host team'], ['return', 'Sign in with key']].map(([id, label]) => (
@@ -92,11 +93,9 @@ export default function QuickTeamAccess({ coordinatorUrl, onConnect, onLegacy, o
             </form>
             <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
               <button type="button" className="btn btn-secondary" disabled={busy} onClick={onBack}>Back</button>
-              <button type="button" className="btn btn-secondary" disabled={busy} onClick={onLegacy}>Existing password account</button>
             </div>
           </>
         )}
-      </div>
-    </main>
+    </div>
   );
 }

@@ -16,20 +16,11 @@ export default function Header({
   onResetEmergencyStop,
   onLogout,
   onExitToLauncher,
-  onNavigate,
+
   onOpenServerModal,
 }) {
   const isLeader = user?.role === 'LEADER';
   const killSwitchActive = swarmStatus?.kill_switch || false;
-  const currentPhase = swarmStatus?.phase?.phase || 'HOLD';
-  const epoch = swarmStatus?.phase?.phase_epoch || 0;
-
-  const phaseBadgeClass = {
-    ATTACK: 'badge-red',
-    DEFENSE: 'badge-blue',
-    HOLD: 'badge-yellow',
-  }[currentPhase] || 'badge-neutral';
-
   return (
     <header className="top-header">
       {/* Left: View Title & Breadcrumb */}
@@ -48,11 +39,6 @@ export default function Header({
             Comp: {competitionId}
           </span>
         )}
-
-        <span className={`badge ${phaseBadgeClass}`}>
-          <span className={`dot ${currentPhase === 'ATTACK' ? 'dot-red' : currentPhase === 'DEFENSE' ? 'dot-blue' : 'dot-yellow'}`} />
-          {currentPhase} · Epoch {epoch}
-        </span>
 
         {isOffline && (
           <span className="badge badge-red">

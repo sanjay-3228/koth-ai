@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import JeopardyWorkspace from './JeopardyWorkspace';
 import TeamInvite from './TeamInvite';
 import {
   Shield,
@@ -26,7 +27,7 @@ export default function CompetitionLauncher({
   headers,
   user,
   onLaunchWorkspace,
-  onTeamAccess,
+  teamAccess,
   resumeMatch,
   onOpenServerModal,
 }) {
@@ -38,12 +39,12 @@ export default function CompetitionLauncher({
 
   // Available competitions from backend
   const [competitions, setCompetitions] = useState([]);
+  const [modeFilter, setModeFilter] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   // Join form state
   const [joinCompId, setJoinCompId] = useState('');
-  const [joinTeamName, setJoinTeamName] = useState(user?.team_name || 'My Squad');
   const [joinSide, setJoinSide] = useState('RED');
   const [joining, setJoining] = useState(false);
 
@@ -70,8 +71,9 @@ export default function CompetitionLauncher({
   }, [fetchCompetitions]);
 
   const handleSelectMode = (mode) => {
-    if (onTeamAccess) {
-      onTeamAccess();
+    if (!user) {
+      setModeFilter(mode);
+      document.getElementById('available-matches')?.scrollIntoView({ block: 'start' });
       return;
     }
     setSelectedMode(mode);
@@ -87,15 +89,17 @@ export default function CompetitionLauncher({
   const handleJoinSubmit = async (e) => {
     e.preventDefault();
     if (!joinCompId.trim()) return;
-    if (onTeamAccess) {
-      onTeamAccess();
-      return;
-    }
     setJoining(true);
     setErrorMsg('');
 
     try {
       const matchUrl = `${coordinatorUrl}/api/competition/${encodeURIComponent(joinCompId.trim())}`;
+      if (!user) {
+        const match = await fetch(matchUrl, { headers: headers() });
+        if (!match.ok) throw new Error('Match not found.');
+        handleOpenLobby((await match.json()).competition);
+        return;
+      }
       const access = await fetch(`${matchUrl}/access`, { headers: headers() });
       if (access.ok) {
         const match = await fetch(matchUrl, { headers: headers() });
@@ -103,13 +107,13 @@ export default function CompetitionLauncher({
         handleOpenLobby((await match.json()).competition);
         return;
       }
-      const tid = user?.team_id || joinTeamName.toLowerCase().replace(/[^a-z0-9]/g, '_');
+      const tid = user.team_id;
       const res = await fetch(`${matchUrl}/join`, {
         method: 'POST',
         headers: headers ? headers() : { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           team_id: tid,
-          team_name: user?.team_name || joinTeamName.trim(),
+          team_name: user.team_name || tid,
           side: joinSide,
         }),
       });
@@ -135,9 +139,15 @@ export default function CompetitionLauncher({
     }
   };
 
+  const visibleCompetitions = modeFilter ? competitions.filter((match) => match.mode === modeFilter) : competitions;
+
   // --------------------------------------------------------------------------
   // COMPETITION LOBBY (Existing Matches)
   // --------------------------------------------------------------------------
+  if (screen === 'jeopardy') {
+    return <JeopardyWorkspace onBack={() => setScreen('landing')} />;
+  }
+
   if (screen === 'lobby' && activeCompetition) {
     return (
       <CompetitionLobby
@@ -145,7 +155,7 @@ export default function CompetitionLauncher({
         headers={headers}
         competition={activeCompetition}
         user={user}
-        onEnterWorkspace={(comp) => onLaunchWorkspace(comp)}
+        onEnterWorkspace={user ? onLaunchWorkspace : undefined}
         onBackToLauncher={() => {
           fetchCompetitions();
           setScreen('landing');
@@ -178,7 +188,7 @@ export default function CompetitionLauncher({
   // SCREEN 1: COMPETITION LAUNCHER LANDING
   // --------------------------------------------------------------------------
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg-main)', padding: '36px 20px' }}>
+    <div className="competition-launcher" style={{ minHeight: '100vh', padding: '36px 20px' }}>
       <div style={{ maxWidth: 1040, margin: '0 auto' }}>
         {/* Top Server Connection Badge */}
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
@@ -210,6 +220,7 @@ export default function CompetitionLauncher({
         {/* Brand Header */}
         <div style={{ textAlign: 'center', marginBottom: 36 }}>
           <div
+            className="launcher-mark"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -217,7 +228,6 @@ export default function CompetitionLauncher({
               width: 52,
               height: 52,
               borderRadius: 12,
-              background: 'var(--blue-interactive)',
               color: '#FFFFFF',
               marginBottom: 14,
               boxShadow: '0 4px 12px rgba(40, 120, 200, 0.25)',
@@ -254,14 +264,13 @@ export default function CompetitionLauncher({
         <div className="grid-2" style={{ gap: 20, marginBottom: 36 }}>
           {/* CARD 1: KING OF THE HILL (KOTH) */}
           <div
-            className="card"
+            className="card launcher-mode"
             onClick={() => handleSelectMode('KOTH')}
             style={{
               padding: '24px 28px',
               cursor: 'pointer',
               border: '2px solid var(--border-color)',
               borderRadius: 10,
-              background: 'var(--panel-bg)',
               transition: 'all 0.2s ease-in-out',
               display: 'flex',
               flexDirection: 'column',
@@ -311,21 +320,20 @@ export default function CompetitionLauncher({
                 Select KOTH Mode
               </span>
               <button className="btn btn-primary btn-sm">
-                <span>Configure</span> <ArrowRight size={14} />
+                <span>{user ? 'Configure' : 'Browse matches'}</span> <ArrowRight size={14} />
               </button>
             </div>
           </div>
 
           {/* CARD 2: RED TEAM VS BLUE TEAM */}
           <div
-            className="card"
+            className="card launcher-mode red-blue-mode"
             onClick={() => handleSelectMode('RED_VS_BLUE')}
             style={{
               padding: '24px 28px',
               cursor: 'pointer',
               border: '2px solid var(--border-color)',
               borderRadius: 10,
-              background: 'var(--panel-bg)',
               transition: 'all 0.2s ease-in-out',
               display: 'flex',
               flexDirection: 'column',
@@ -337,13 +345,11 @@ export default function CompetitionLauncher({
           >
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <div
+                <div className="mode-icon"
                   style={{
                     width: 44,
                     height: 44,
                     borderRadius: 10,
-                    background: 'var(--blue-bg-light)',
-                    color: 'var(--blue-interactive)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -375,18 +381,19 @@ export default function CompetitionLauncher({
                 Select Red vs Blue Mode
               </span>
               <button className="btn btn-primary btn-sm">
-                <span>Configure</span> <ArrowRight size={14} />
+                <span>{user ? 'Configure' : 'Browse matches'}</span> <ArrowRight size={14} />
               </button>
             </div>
           </div>
         </div>
 
         {/* Quick Join Match Section */}
-        {onTeamAccess && (
-          <button type="button" className="btn btn-primary" style={{ marginBottom: 16 }} onClick={onTeamAccess}>
-            Host or join a team
-          </button>
-        )}
+        <section className="card" style={{ padding: 20, marginBottom: 20 }}>
+          <h2>Jeopardy CTF</h2>
+          <p>Organize challenges, clues and progress on this device.</p>
+          <button className="btn btn-primary" onClick={() => setScreen('jeopardy')}>Open challenge board</button>
+        </section>
+        {teamAccess}
         {user?.role === 'LEADER' && (
           <div style={{ marginBottom: 16 }}>
             <TeamInvite coordinatorUrl={coordinatorUrl} headers={headers} />
@@ -402,7 +409,7 @@ export default function CompetitionLauncher({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <LogIn size={16} />
-              <strong style={{ fontSize: 14 }}>Join Existing Match by Identifier</strong>
+              <strong style={{ fontSize: 14 }}>{user ? 'Join a match by ID' : 'Find a match by ID'}</strong>
             </div>
           </div>
 
@@ -416,16 +423,7 @@ export default function CompetitionLauncher({
               style={{ flex: 2 }}
               required
             />
-            {!user && <input
-              type="text"
-              className="form-input"
-              placeholder="Your Team Display Name"
-              value={joinTeamName}
-              onChange={(e) => setJoinTeamName(e.target.value)}
-              style={{ flex: 2 }}
-              required
-            />}
-            <select
+            {user && <select aria-label="Team side"
               className="form-input"
               value={joinSide}
               onChange={(e) => setJoinSide(e.target.value)}
@@ -434,20 +432,21 @@ export default function CompetitionLauncher({
               <option value="RED">RED Side</option>
               <option value="BLUE">BLUE Side</option>
               <option value="NEUTRAL">NEUTRAL Side</option>
-            </select>
+            </select>}
             <button type="submit" className="btn btn-primary" disabled={joining}>
-              {joining ? 'Joining...' : 'Join Match'}
+              {joining ? 'Opening…' : user ? 'Join Match' : 'View Match'}
             </button>
           </form>
         </div>
 
         {/* Available Competitions List */}
-        <div className="card" style={{ marginBottom: 0 }}>
+        <div id="available-matches" className="card" style={{ marginBottom: 0 }}>
           <div className="card-header">
             <div className="card-title">
               <Trophy size={16} />
-              <span>Available Active & Scheduled Competitions on Coordinator Network</span>
+              <span>{modeFilter === 'KOTH' ? 'King of the Hill matches' : modeFilter === 'RED_VS_BLUE' ? 'Red vs Blue matches' : 'Available matches'}</span>
             </div>
+            {modeFilter && <button type="button" className="btn btn-secondary btn-sm" onClick={() => setModeFilter(null)}>All matches</button>}
             <button className="btn btn-secondary btn-sm" onClick={fetchCompetitions} title="Refresh">
               <RefreshCw size={14} className={loading ? 'spin' : ''} />
             </button>
@@ -467,14 +466,14 @@ export default function CompetitionLauncher({
                 </tr>
               </thead>
               <tbody>
-                {competitions.length === 0 ? (
+                {visibleCompetitions.length === 0 ? (
                   <tr>
                     <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 0' }}>
-                      No active competitions found. Use the cards above to configure and launch a new match.
+                      No matches found.
                     </td>
                   </tr>
                 ) : (
-                  competitions.map((comp) => (
+                  visibleCompetitions.map((comp) => (
                     <tr key={comp.competition_id}>
                       <td><code>{comp.competition_id}</code></td>
                       <td><strong>{comp.name}</strong></td>
